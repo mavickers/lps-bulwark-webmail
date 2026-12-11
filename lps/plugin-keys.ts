@@ -1,0 +1,119 @@
+// Single keys for plugins ("l", "Shift+L"): the rule, the switches and the
+// context a plugin's handler gets. Called from lib/plugin-sandbox/shortcuts.ts,
+// which passes its own parsed key and reserved list, so neither is copied here.
+
+import { isKeyboardLayerOpen } from '@/lib/keyboard';
+import { resolveSelectedEmails, useEmailStore } from '@/stores/email-store';
+import { usePolicyStore } from '@/stores/policy-store';
+import { useSettingsStore } from '@/stores/settings-store';
+
+/** The vendor's parsed key (NormalisedCombo in shortcuts.ts). */
+export interface ParsedKey {
+  ctrl: boolean;
+  shift: boolean;
+  alt: boolean;
+  meta: boolean;
+  key: string;
+}
+
+export type KeyRefusal = 'unparsed' | 'reserved' | 'modifier' | 'taken';
+
+/** What registration decided for one plugin key; the help popup reads these. */
+export interface PluginKeyRecord {
+  pluginId: string;
+  shortcutId: string;
+  keys: string;
+  label: string;
+  single: boolean;
+  refused: KeyRefusal | null;
+}
+
+/** What a single key's handler receives as its one argument. Plain data only. */
+export interface PluginKeyContext {
+  layerOpen: boolean;
+  path: string;
+  selectedEmailIds: string[];
+  openEmailId: string | null;
+}
+
+interface DeclaredKey {
+  id: string;
+  keys: string;
+  label: string;
+}
+
+// By plugin id and shortcut id: a plugin that loads twice records once.
+const records = new Map<string, PluginKeyRecord>();
+
+/** One printable character, with or without Shift, that the vendor does not reserve. */
+export function isSingleKey(combo: ParsedKey | null, reserved: ReadonlySet<string>): boolean {
+  if (!combo || combo.ctrl || combo.alt || combo.meta) return false;
+
+  return [...combo.key].length === 1 && combo.key.trim() !== '' && !reserved.has(combo.key);
+}
+
+/** Registration: whether the key is accepted (the vendor's rule or a single key). Records the verdict. */
+export function checkPluginKey(
+  pluginId: string,
+  sc: DeclaredKey,
+  combo: ParsedKey | null,
+  reserved: ReadonlySet<string>,
+  vendorAllows: boolean,
+): boolean {
+  const single = isSingleKey(combo, reserved);
+  const accepted = !!combo && (vendorAllows || single);
+  const reason: KeyRefusal = !combo ? 'unparsed' : reserved.has(combo.key) ? 'reserved' : 'modifier';
+
+  records.set(`${pluginId}:${sc.id}`, { pluginId, shortcutId: sc.id, keys: sc.keys, label: sc.label, single, refused: accepted ? null : reason });
+
+  return accepted;
+}
+
+/** Registration: another plugin registered this key first. */
+export function markPluginKeyTaken(pluginId: string, shortcutId: string): void {
+  const record = records.get(`${pluginId}:${shortcutId}`);
+  if (record) record.refused = 'taken';
+}
+
+/** Whether single keys work now: the admin switch and the user's own setting, read at each call. */
+export function areSingleKeysOn(): boolean {
+  // Not isFeatureEnabled: it reads a switch missing from a stored policy as on.
+  if (usePolicyStore.getState().policy.features.pluginSingleKeysEnabled !== true) return false;
+
+  return useSettingsStore.getState().singleKeyShortcuts !== false;
+}
+
+/** Key press: whether to pass over this binding. A single key is passed over while switched off or held down. */
+export function skipsPluginKey(ev: Pick<KeyboardEvent, 'repeat'>, combo: ParsedKey, reserved: ReadonlySet<string>): boolean {
+  if (!isSingleKey(combo, reserved)) return false;
+
+  return ev.repeat || !areSingleKeysOn();
+}
+
+function isDialogOpen(): boolean {
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'))) {
+    if (!el.closest('[hidden], [inert], [aria-hidden="true"]')) return true;
+  }
+
+  return false;
+}
+
+/** Key press: the arguments of the plugin's handler. A key with a modifier keeps the vendor's empty list. */
+export function pluginKeyArgs(combo: ParsedKey | null, reserved: ReadonlySet<string>): unknown[] {
+  if (!isSingleKey(combo, reserved)) return [];
+
+  const mail = useEmailStore.getState();
+  const context: PluginKeyContext = {
+    layerOpen: isKeyboardLayerOpen() || isDialogOpen(),
+    path: window.location.pathname,
+    selectedEmailIds: resolveSelectedEmails(mail).map((email) => email.id),
+    openEmailId: mail.selectedEmail?.id ?? null,
+  };
+
+  return [context];
+}
+
+/** The recorded plugin keys, for the help popup. */
+export function pluginKeyRecords(): PluginKeyRecord[] {
+  return [...records.values()];
+}

@@ -34,6 +34,7 @@ import { GLOBAL_ONLY_FEATURES } from '@/lib/admin/policy-scopes';
 const EXCLUDED_FEATURE_GATES: (keyof FeatureGates)[] = ['pluginsEnabled', 'pluginsUploadEnabled', 'themesEnabled', 'userThemesEnabled', 'allMailViewEnabled'];
 
 const FEATURE_GATE_LABELS: Partial<Record<keyof FeatureGates, { label: string; description: string; term?: GlossaryId }>> = {
+  pluginSingleKeysEnabled: { label: 'Single keys for plugins', description: 'Let a plugin use a key without Ctrl, Alt or Cmd as a shortcut. A plugin key takes the place of an app shortcut on the same key.' },
   sidebarAppsEnabled: { label: 'Sidebar apps', description: 'Let users add their own web apps and links to the sidebar.' },
   settingsExportEnabled: { label: 'Settings backup', description: 'Let users download a copy of their settings and restore it from a file.' },
   customKeywordsEnabled: { label: 'Own tags', description: 'Let users create their own tags for messages.' },

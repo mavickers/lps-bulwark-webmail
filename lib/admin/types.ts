@@ -56,6 +56,7 @@ export interface FeatureGates {
   pluginsEnabled: boolean;
   pluginsUploadEnabled: boolean;
   requirePluginApproval: boolean;
+  pluginSingleKeysEnabled: boolean;
   themesEnabled: boolean;
   sidebarAppsEnabled: boolean;
   userThemesEnabled: boolean;
@@ -103,6 +104,7 @@ export const DEFAULT_FEATURE_GATES: FeatureGates = {
   // A policy saved before this change keeps its stored value.
   pluginsUploadEnabled: false,
   requirePluginApproval: true,
+  pluginSingleKeysEnabled: false,
   themesEnabled: true,
   sidebarAppsEnabled: true,
   userThemesEnabled: true,
