@@ -1,0 +1,10 @@
+{
+  "id": "lps-hello-key",
+  "name": "Hello key",
+  "version": "1.0.0",
+  "author": "lps",
+  "description": "Test plugin: the key h shows a message. It needs the admin switch \"Single keys for plugins\".",
+  "type": "hook",
+  "permissions": ["ui:keyboard"],
+  "entrypoint": "index.js"
+}
