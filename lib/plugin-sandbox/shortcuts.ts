@@ -10,6 +10,7 @@
 
 import { isEditableEventTarget, shortcutKey } from '@/lib/keyboard';
 import type { SandboxInstance } from './host-bridge';
+import { checkPluginKey, forgetPluginKeys, holdsPluginKey, markPluginKeyTaken, pluginKeyArgs, skipsPluginKey } from '@/lps/plugin-keys';
 
 interface Binding {
   pluginId: string;
@@ -111,10 +112,11 @@ function onKeyDown(ev: KeyboardEvent): void {
   for (const binding of bindings.values()) {
     const combo = normaliseCombo(binding.keys);
     if (!combo) continue;
+    if (skipsPluginKey(combo, RESERVED_KEYS)) continue;
     if (eventMatches(ev, combo)) {
       // Not stopPropagation: the app's own listeners still see the key.
       ev.preventDefault();
-      void binding.invoke();
+      if (!holdsPluginKey(ev, combo, RESERVED_KEYS)) void binding.invoke();
       return;
     }
   }
@@ -139,11 +141,12 @@ export function registerShortcuts(
   for (const sc of shortcuts) {
     const key = `${instance.pluginId}:${sc.id}`;
     const combo = normaliseCombo(sc.keys);
-    if (!combo || !isAllowedPluginCombo(sc.keys)) {
+    if (!checkPluginKey(instance.pluginId, sc, combo, RESERVED_KEYS, isAllowedPluginCombo(sc.keys)) || !combo) {
       console.warn(`[plugin-shortcuts] "${instance.pluginId}" may not bind ${sc.keys}; use Alt, Ctrl+Shift or Ctrl+Alt`);
       continue;
     }
     if (taken.has(comboId(combo))) {
+      markPluginKeyTaken(instance.pluginId, sc.id);
       console.warn(`[plugin-shortcuts] ${sc.keys} is already used by another plugin; "${instance.pluginId}" does not get it`);
       continue;
     }
@@ -156,7 +159,7 @@ export function registerShortcuts(
       category: sc.category,
       invoke: async () => {
         try {
-          await instance.invokeHook(`shortcut:${sc.id}`, []);
+          await instance.invokeHook(`shortcut:${sc.id}`, pluginKeyArgs(instance.pluginId, combo, RESERVED_KEYS));
         } catch {
           /* hook tracker already logs */
         }
@@ -165,6 +168,7 @@ export function registerShortcuts(
     keys.push(key);
   }
   return () => {
+    forgetPluginKeys(instance.pluginId);
     for (const k of keys) bindings.delete(k);
   };
 }
