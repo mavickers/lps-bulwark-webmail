@@ -75,6 +75,11 @@ export function markPluginKeyTaken(pluginId: string, shortcutId: string): void {
   if (record) record.refused = 'taken';
 }
 
+/** Unload: drops what the plugin's registration recorded. */
+export function forgetPluginKeys(pluginId: string): void {
+  for (const [id, record] of records) if (record.pluginId === pluginId) records.delete(id);
+}
+
 /** Whether single keys work now: the admin switch and the user's own setting, read at each call. */
 export function areSingleKeysOn(): boolean {
   // Not isFeatureEnabled: it reads a switch missing from a stored policy as on.

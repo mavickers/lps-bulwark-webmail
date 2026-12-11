@@ -181,6 +181,15 @@ describe('single keys for plugins', () => {
     expect(record('grabber', 'none')?.refused).toBe('unparsed');
   });
 
+  it('forgets a plugin\'s keys when the plugin unloads', () => {
+    const dispose = registerShortcuts(instance('gone'), [{ id: 'a', keys: 'l', label: 'A' }, { id: 'esc', keys: 'Escape', label: 'x' }]);
+
+    expect(pluginKeyRecords().filter((r) => r.pluginId === 'gone')).toHaveLength(2);
+    dispose();
+
+    expect(pluginKeyRecords().filter((r) => r.pluginId === 'gone')).toHaveLength(0);
+  });
+
   it('gives a key to the first plugin and records the second as taken, once for two loads', () => {
     const first = instance('first');
     const second = instance('second');

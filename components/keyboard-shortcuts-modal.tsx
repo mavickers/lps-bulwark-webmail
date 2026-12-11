@@ -23,6 +23,7 @@ import { useTour } from "@/components/tour/tour-provider";
 import { useProInterfaceActive } from "@/components/pro/pro-interface-redirect";
 import { usePluginActions } from "@/components/plugins/plugin-actions";
 import { usePolicyStore } from "@/stores/policy-store";
+import { PluginKeysHelp } from "@/lps/plugin-keys-help";
 
 interface KeyboardShortcutsModalProps {
   isOpen: boolean;
@@ -156,6 +157,7 @@ export function KeyboardShortcutsModal({ isOpen, onClose, app }: KeyboardShortcu
               </section>
             );
           })}
+          <PluginKeysHelp Row={ShortcutRow} />
         </div>
 
         {/* Footer tip */}

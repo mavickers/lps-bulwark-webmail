@@ -10,7 +10,7 @@
 
 import { isEditableEventTarget, shortcutKey } from '@/lib/keyboard';
 import type { SandboxInstance } from './host-bridge';
-import { checkPluginKey, markPluginKeyTaken, pluginKeyArgs, skipsPluginKey } from '@/lps/plugin-keys';
+import { checkPluginKey, forgetPluginKeys, markPluginKeyTaken, pluginKeyArgs, skipsPluginKey } from '@/lps/plugin-keys';
 
 interface Binding {
   pluginId: string;
@@ -168,6 +168,7 @@ export function registerShortcuts(
     keys.push(key);
   }
   return () => {
+    forgetPluginKeys(instance.pluginId);
     for (const k of keys) bindings.delete(k);
   };
 }
