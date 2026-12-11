@@ -4,6 +4,9 @@ import type { SandboxInstance } from '@/lib/plugin-sandbox/host-bridge';
 import { DEFAULT_POLICY } from '@/lib/admin/types';
 import { usePolicyStore } from '@/stores/policy-store';
 import { useSettingsStore } from '@/stores/settings-store';
+import { useEmailStore } from '@/stores/email-store';
+import { usePluginStore } from '@/stores/plugin-store';
+import type { InstalledPlugin } from '@/lib/plugin-types';
 import { pluginKeyRecords } from '@/lps/plugin-keys';
 
 function instance(pluginId: string) {
@@ -102,10 +105,72 @@ describe('single keys for plugins', () => {
     disposers.push(registerShortcuts(plugin, [{ id: 'hi', keys: 'l', label: 'Hello' }]));
 
     press('l');
-    press('l', { repeat: true });
+    const held = press('l', { repeat: true });
     press('l', { repeat: true });
 
     expect(plugin.invokeHook).toHaveBeenCalledTimes(1);
+    // The plugin still has the key: the app's own shortcut must not run on the repeats.
+    expect(held.defaultPrevented).toBe(true);
+  });
+
+  it('leaves a held key to the app while the switch is off', () => {
+    setSwitch(false);
+    const plugin = instance('hello');
+    disposers.push(registerShortcuts(plugin, [{ id: 'hi', keys: 'l', label: 'Hello' }]));
+
+    expect(press('l', { repeat: true }).defaultPrevented).toBe(false);
+  });
+
+  it('still repeats a held key with a modifier, as before', () => {
+    const plugin = instance('notes');
+    disposers.push(registerShortcuts(plugin, [{ id: 'new', keys: 'Alt+N', label: 'New note' }]));
+
+    press('n', { altKey: true });
+    press('n', { altKey: true, repeat: true });
+
+    expect(plugin.invokeHook).toHaveBeenCalledTimes(2);
+  });
+
+  it('matches a digit key', () => {
+    const plugin = instance('hello');
+    disposers.push(registerShortcuts(plugin, [{ id: 'one', keys: '1', label: 'One' }]));
+
+    press('1', { code: 'Digit1' });
+
+    expect(plugin.invokeHook).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not count a hidden dialog as an open layer', () => {
+    const plugin = instance('hello');
+    disposers.push(registerShortcuts(plugin, [{ id: 'hi', keys: 'l', label: 'Hello' }]));
+    document.body.innerHTML = '<div hidden><div role="dialog"></div></div>';
+
+    press('l');
+
+    expect(plugin.invokeHook.mock.calls[0][1][0]).toMatchObject({ layerOpen: false });
+  });
+
+  it('gives message ids only to a plugin that may read mail', () => {
+    useEmailStore.setState({ selectedEmailKeys: new Set(['m1', 'm2']) });
+    usePluginStore.setState({ plugins: [
+      { id: 'reader', name: 'Reader', enabled: true, permissions: ['ui:keyboard', 'email:read'], grantedPermissions: ['email:read'] },
+      { id: 'blind', name: 'Blind', enabled: true, permissions: ['ui:keyboard'] },
+    ] as unknown as InstalledPlugin[] });
+    const reader = instance('reader');
+    const blind = instance('blind');
+    disposers.push(registerShortcuts(reader, [{ id: 'a', keys: 'l', label: 'A' }]));
+    disposers.push(registerShortcuts(blind, [{ id: 'b', keys: 'm', label: 'B' }]));
+
+    try {
+      press('l');
+      press('m');
+
+      expect(reader.invokeHook.mock.calls[0][1][0].selectedEmailIds).toHaveLength(2);
+      expect(blind.invokeHook.mock.calls[0][1][0].selectedEmailIds).toEqual([]);
+    } finally {
+      useEmailStore.setState({ selectedEmailKeys: new Set() });
+      usePluginStore.setState({ plugins: [] });
+    }
   });
 
   it('tells Shift+L from l', () => {
@@ -176,8 +241,8 @@ describe('single keys for plugins', () => {
 
     expect(plugin.invokeHook).not.toHaveBeenCalled();
     expect(record('grabber', 'esc')?.refused).toBe('reserved');
-    expect(record('grabber', 'up')?.refused).toBe('modifier');
-    expect(record('grabber', 'find')?.refused).toBe('modifier');
+    expect(record('grabber', 'up')?.refused).toBe('not-allowed');
+    expect(record('grabber', 'find')?.refused).toBe('not-allowed');
     expect(record('grabber', 'none')?.refused).toBe('unparsed');
   });
 

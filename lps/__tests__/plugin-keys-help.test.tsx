@@ -49,7 +49,7 @@ describe('the "Plugins" section of the shortcuts help', () => {
 
     expect(screen.getByText('l | Hello (Alpha)')).toBeInTheDocument();
     expect(screen.getByText('Escape | Close (Alpha): not active, reserved for the app or the browser')).toBeInTheDocument();
-    expect(screen.getByText('Ctrl+F | Find (Alpha): not active, needs Alt, Ctrl+Shift or Ctrl+Alt')).toBeInTheDocument();
+    expect(screen.getByText('Ctrl+F | Find (Alpha): not active, not allowed for a plugin')).toBeInTheDocument();
     expect(screen.getByText('l | Same (Beta): not active, another plugin has this key')).toBeInTheDocument();
   });
 

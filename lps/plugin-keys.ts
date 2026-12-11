@@ -3,7 +3,10 @@
 // which passes its own parsed key and reserved list, so neither is copied here.
 
 import { isKeyboardLayerOpen } from '@/lib/keyboard';
-import { resolveSelectedEmails, useEmailStore } from '@/stores/email-store';
+import { idsFromSelectionKeys } from '@/lib/plugin-mail-hooks';
+import { pluginHasPermission } from '@/lib/plugin-sandbox/permissions';
+import { useEmailStore } from '@/stores/email-store';
+import { usePluginStore } from '@/stores/plugin-store';
 import { usePolicyStore } from '@/stores/policy-store';
 import { useSettingsStore } from '@/stores/settings-store';
 
@@ -16,7 +19,7 @@ export interface ParsedKey {
   key: string;
 }
 
-export type KeyRefusal = 'unparsed' | 'reserved' | 'modifier' | 'taken';
+export type KeyRefusal = 'unparsed' | 'reserved' | 'not-allowed' | 'taken';
 
 /** What registration decided for one plugin key; the help popup reads these. */
 export interface PluginKeyRecord {
@@ -62,7 +65,7 @@ export function checkPluginKey(
 ): boolean {
   const single = isSingleKey(combo, reserved);
   const accepted = !!combo && (vendorAllows || single);
-  const reason: KeyRefusal = !combo ? 'unparsed' : reserved.has(combo.key) ? 'reserved' : 'modifier';
+  const reason: KeyRefusal = !combo ? 'unparsed' : reserved.has(combo.key) ? 'reserved' : 'not-allowed';
 
   records.set(`${pluginId}:${sc.id}`, { pluginId, shortcutId: sc.id, keys: sc.keys, label: sc.label, single, refused: accepted ? null : reason });
 
@@ -82,17 +85,20 @@ export function forgetPluginKeys(pluginId: string): void {
 
 /** Whether single keys work now: the admin switch and the user's own setting, read at each call. */
 export function areSingleKeysOn(): boolean {
-  // Not isFeatureEnabled: it reads a switch missing from a stored policy as on.
+  // Read directly, not with isFeatureEnabled: a demo override does not turn this on.
   if (usePolicyStore.getState().policy.features.pluginSingleKeysEnabled !== true) return false;
 
   return useSettingsStore.getState().singleKeyShortcuts !== false;
 }
 
-/** Key press: whether to pass over this binding. A single key is passed over while switched off or held down. */
-export function skipsPluginKey(ev: Pick<KeyboardEvent, 'repeat'>, combo: ParsedKey, reserved: ReadonlySet<string>): boolean {
-  if (!isSingleKey(combo, reserved)) return false;
+/** Key press: whether to pass over this binding. A single key is passed over while switched off. */
+export function skipsPluginKey(combo: ParsedKey, reserved: ReadonlySet<string>): boolean {
+  return isSingleKey(combo, reserved) && !areSingleKeysOn();
+}
 
-  return ev.repeat || !areSingleKeysOn();
+/** Key press: a held single key. The plugin still takes the key from the app, and its handler is not called again. */
+export function holdsPluginKey(ev: Pick<KeyboardEvent, 'repeat'>, combo: ParsedKey, reserved: ReadonlySet<string>): boolean {
+  return ev.repeat && isSingleKey(combo, reserved);
 }
 
 function isDialogOpen(): boolean {
@@ -104,15 +110,18 @@ function isDialogOpen(): boolean {
 }
 
 /** Key press: the arguments of the plugin's handler. A key with a modifier keeps the vendor's empty list. */
-export function pluginKeyArgs(combo: ParsedKey | null, reserved: ReadonlySet<string>): unknown[] {
+export function pluginKeyArgs(pluginId: string, combo: ParsedKey | null, reserved: ReadonlySet<string>): unknown[] {
   if (!isSingleKey(combo, reserved)) return [];
 
   const mail = useEmailStore.getState();
+  const plugin = usePluginStore.getState().plugins.find((p) => p.id === pluginId);
+  // As the vendor's selection hook: message ids only for a plugin that may read mail.
+  const readsMail = !!plugin && pluginHasPermission(plugin, 'email:read');
   const context: PluginKeyContext = {
     layerOpen: isKeyboardLayerOpen() || isDialogOpen(),
     path: window.location.pathname,
-    selectedEmailIds: resolveSelectedEmails(mail).map((email) => email.id),
-    openEmailId: mail.selectedEmail?.id ?? null,
+    selectedEmailIds: readsMail ? idsFromSelectionKeys(mail.selectedEmailKeys) : [],
+    openEmailId: readsMail ? mail.selectedEmail?.id ?? null : null,
   };
 
   return [context];

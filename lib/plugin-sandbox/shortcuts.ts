@@ -10,7 +10,7 @@
 
 import { isEditableEventTarget, shortcutKey } from '@/lib/keyboard';
 import type { SandboxInstance } from './host-bridge';
-import { checkPluginKey, forgetPluginKeys, markPluginKeyTaken, pluginKeyArgs, skipsPluginKey } from '@/lps/plugin-keys';
+import { checkPluginKey, forgetPluginKeys, holdsPluginKey, markPluginKeyTaken, pluginKeyArgs, skipsPluginKey } from '@/lps/plugin-keys';
 
 interface Binding {
   pluginId: string;
@@ -112,11 +112,11 @@ function onKeyDown(ev: KeyboardEvent): void {
   for (const binding of bindings.values()) {
     const combo = normaliseCombo(binding.keys);
     if (!combo) continue;
-    if (skipsPluginKey(ev, combo, RESERVED_KEYS)) continue;
+    if (skipsPluginKey(combo, RESERVED_KEYS)) continue;
     if (eventMatches(ev, combo)) {
       // Not stopPropagation: the app's own listeners still see the key.
       ev.preventDefault();
-      void binding.invoke();
+      if (!holdsPluginKey(ev, combo, RESERVED_KEYS)) void binding.invoke();
       return;
     }
   }
@@ -159,7 +159,7 @@ export function registerShortcuts(
       category: sc.category,
       invoke: async () => {
         try {
-          await instance.invokeHook(`shortcut:${sc.id}`, pluginKeyArgs(combo, RESERVED_KEYS));
+          await instance.invokeHook(`shortcut:${sc.id}`, pluginKeyArgs(instance.pluginId, combo, RESERVED_KEYS));
         } catch {
           /* hook tracker already logs */
         }

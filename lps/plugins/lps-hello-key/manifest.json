@@ -5,6 +5,6 @@
   "author": "lps",
   "description": "Test plugin: the key h shows a message. It needs the admin switch \"Single keys for plugins\".",
   "type": "hook",
-  "permissions": ["ui:keyboard"],
+  "permissions": ["ui:keyboard", "email:read"],
   "entrypoint": "index.js"
 }

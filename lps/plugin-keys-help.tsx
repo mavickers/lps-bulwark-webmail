@@ -12,7 +12,7 @@ import { pluginKeyRecords, type KeyRefusal } from "./plugin-keys";
 const REFUSALS: Record<KeyRefusal, string> = {
   unparsed: "not a key",
   reserved: "reserved for the app or the browser",
-  modifier: "needs Alt, Ctrl+Shift or Ctrl+Alt",
+  "not-allowed": "not allowed for a plugin",
   taken: "another plugin has this key",
 };
 
