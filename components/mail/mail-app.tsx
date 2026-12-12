@@ -6065,7 +6065,7 @@ export function MailApp({ linkSegments: routeSegments }: MailAppProps = {}) {
       when: hasPaletteEmail, run: () => { if (paletteEmail) openMoveDialogFor(paletteEmail); },
     },
     {
-      id: 'mark-unread', label: t('context_menu.mark_unread'), icon: Mail, shortcut: 'u',
+      id: 'mark-unread', label: t('context_menu.mark_unread'), icon: Mail, shortcut: 'Shift + U',
       when: () => !!paletteEmail?.keywords?.$seen,
       run: () => { if (client && paletteEmail) void markReadWithUndo(paletteEmail, false).catch(toastUpdateFailure); },
     },

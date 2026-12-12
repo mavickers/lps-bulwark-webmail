@@ -91,6 +91,7 @@ import { noThirdPartyTraffic } from '../third-party-mode';
 import { linkCheckActive, normaliseLinkHref, resolveExternalLink } from '../plugin-hook-result';
 import { openCheckedLink } from '../sidebar-app-links';
 import { ASSISTANT_PERMS, NOT_MINE, dispatchAssistant } from './assistant';
+import { LPS_PERMS, dispatchLps } from '@/lps/plugin-api';
 import { KEYSTORE_METHODS, KEYSTORE_PERMS, doKeystoreCall } from './host-api-keystore';
 
 /**
@@ -134,6 +135,7 @@ const PRIVILEGED_ONLY_METHODS = new Set<string>([
 export const PERM_PER_METHOD: Readonly<Record<string, Permission | null>> = {
   // The AI assistant's host APIs, one table per area (lib/plugin-sandbox/assistant).
   ...ASSISTANT_PERMS,
+  ...LPS_PERMS,
   ...KEYSTORE_PERMS,
   // storage is unscoped by the manifest - implicit.
   'storage.get': null,
@@ -2211,6 +2213,7 @@ export async function dispatchApiCall(
     if (assistant !== NOT_MINE) return assistant;
   }
 
+  if (method in LPS_PERMS) return dispatchLps(method, args);
   if (method in KEYSTORE_PERMS) return doKeystoreCall(plugin, method, args);
 
   switch (method) {

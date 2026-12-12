@@ -1,0 +1,56 @@
+/** api.lps in the sandbox runtime: fails if a vendor merge drops our line from runtime.tsx. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import React from 'react';
+import { cleanup, render, waitFor } from '@testing-library/react';
+
+vi.mock('@/stores/toast-store', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
+}));
+
+const HOST_ORIGIN = window.location.origin;
+
+function post(source: unknown, data: unknown): void {
+  const ev = new MessageEvent('message', { data, origin: HOST_ORIGIN });
+  Object.defineProperty(ev, 'source', { value: source });
+  window.dispatchEvent(ev);
+}
+
+describe('api.lps in the sandbox', () => {
+  let hostWindow: { postMessage: ReturnType<typeof vi.fn> };
+  const realParent = Object.getOwnPropertyDescriptor(window, 'parent');
+  const g = globalThis as { __pluginApi?: { lps?: { refreshMail(): Promise<void> } } };
+
+  beforeEach(() => {
+    vi.resetModules();
+    hostWindow = { postMessage: vi.fn() };
+    Object.defineProperty(window, 'parent', { configurable: true, get: () => hostWindow as unknown as Window });
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    delete g.__pluginApi;
+    if (realParent) Object.defineProperty(window, 'parent', realParent);
+  });
+
+  it('api.lps.refreshMail sends lps.refreshMail to the host', async () => {
+    const bundle = 'module.exports = { activate: function (api) { globalThis.__pluginApi = api; } };';
+    const { SandboxRuntime } = await import('@/lib/plugin-sandbox/runtime');
+    render(React.createElement(SandboxRuntime));
+    post(hostWindow, {
+      type: 'init',
+      payload: {
+        mode: 'background', pluginId: 'p', tier: 'privileged', locale: 'en',
+        manifest: { id: 'p', version: '1.0.0', permissions: ['email:read'], settings: {} },
+        code: bundle,
+        hostFeatures: { externalSenderLabel: false, externalRecipientWarning: false, noThirdPartyTraffic: false },
+      },
+    });
+    await waitFor(() => expect(g.__pluginApi).toBeDefined());
+
+    expect(typeof g.__pluginApi!.lps?.refreshMail).toBe('function');
+    void g.__pluginApi!.lps!.refreshMail().catch(() => {});
+    const sent = hostWindow.postMessage.mock.calls.map((c) => c[0] as { type: string; method: string; args: unknown[] }).filter((m) => m.type === 'api-request');
+    expect(sent.at(-1)).toMatchObject({ method: 'lps.refreshMail', args: [] });
+  }, 30_000);
+});

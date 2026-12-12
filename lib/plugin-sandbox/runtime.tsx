@@ -41,6 +41,7 @@ import type {
 } from '../plugin-types';
 import { AddressBook, ContactCard } from '../jmap/types';
 import { withAssistantRuntime } from './assistant/runtime';
+import { lpsRuntime } from '@/lps/plugin-api.runtime';
 import { DEFAULT_API_TIMEOUT_MS, NETWORK_API_TIMEOUT_MS } from './api-timeouts';
 import { EncryptionAtRestConfig, PublicKeyInput } from '@/stores/account-security-store';
 
@@ -548,6 +549,7 @@ function buildCoreApi(manifest: PluginManifest) {
   applySettings({ ...manifest.settings });
   localeTables = JSON.parse(JSON.stringify(manifest.locales ?? {}));
   return {
+    lps: lpsRuntime(callApi),
     plugin: {
       id: manifest.id,
       version: manifest.version,

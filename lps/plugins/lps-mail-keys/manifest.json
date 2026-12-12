@@ -1,0 +1,10 @@
+{
+  "id": "lps-mail-keys",
+  "name": "Mail keys",
+  "version": "1.0.0",
+  "author": "lps",
+  "description": "The owner's single Mail keys: u refreshes the mail list. It needs the admin switch \"Single keys for plugins\".",
+  "type": "hook",
+  "permissions": ["ui:keyboard", "email:read"],
+  "entrypoint": "index.js"
+}

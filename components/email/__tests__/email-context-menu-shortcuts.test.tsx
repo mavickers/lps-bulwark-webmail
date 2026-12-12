@@ -81,8 +81,8 @@ describe('message menu key hints', () => {
     expect(within(screen.getByTestId('ctx-spam')).getByText('!')).toBeInTheDocument();
   });
 
-  it('matches the read state: U marks a read message unread', () => {
-    expect(messageActionShortcut('read', { unread: false, singleKeys: true })).toBe('U');
+  it('matches the read state: Shift + U marks a read message unread', () => {
+    expect(messageActionShortcut('read', { unread: false, singleKeys: true })).toBe('Shift + U');
     expect(messageActionShortcut('read', { unread: true, singleKeys: true })).toBe('Shift + I');
     expect(messageActionShortcut('print', { singleKeys: true })).toBeUndefined();
   });
