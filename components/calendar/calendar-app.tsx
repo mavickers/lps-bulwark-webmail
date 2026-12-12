@@ -130,6 +130,7 @@ import { useLiteLinkSegments } from "@/hooks/use-lite-link-segments";
 import { IS_LITE } from "@/lib/lite";
 import { findMeetingLink } from "@/lib/event-links";
 import { useDocumentTitle } from "@/hooks/use-document-title";
+import { getDesktopBridge } from "@/lib/desktop/bridge";
 import { useDesktopWindowName } from "@/lib/desktop/window-name";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { MvTopBar } from "@/components/layout/mv-top-bar";
@@ -2121,7 +2122,7 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
 
   useRegisterCommands(appName, tasksSurface ? [
     { id: "new-task", label: t("events.new_task"), icon: ListTodo, shortcut: "n", run: openCreateTaskModal },
-    { id: "refresh", label: tCommon("refresh"), icon: RefreshCw, run: () => { void refreshCalendar(); } },
+    { id: "refresh", label: tCommon("refresh"), icon: RefreshCw, shortcut: getDesktopBridge() ? "F5" : undefined, run: () => { void refreshCalendar(); } },
   ] : [
     { id: "new-event", label: t("events.new_event"), icon: Plus, shortcut: "n", run: () => openCreateModal() },
     { id: "new-task", label: t("events.new_task"), icon: ListTodo, run: openCreateTaskModal, when: () => enableCalendarTasks },
@@ -2137,7 +2138,7 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
     })),
     { id: "import", label: t("toolbar.import"), icon: Upload, run: () => setShowImportModal(true), when: () => !demoMode },
     { id: "subscribe", label: t("toolbar.subscribe"), icon: Globe, run: () => setShowSubscriptionModal(true), when: () => canSubscribe },
-    { id: "refresh", label: tCommon("refresh"), icon: RefreshCw, run: () => { void refreshCalendar(); } },
+    { id: "refresh", label: tCommon("refresh"), icon: RefreshCw, shortcut: getDesktopBridge() ? "F5" : undefined, run: () => { void refreshCalendar(); } },
   ], inFront);
 
   const birthdayEvents = useMemo(() => {

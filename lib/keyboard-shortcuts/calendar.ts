@@ -36,4 +36,10 @@ export const CALENDAR_SECTIONS: readonly ShortcutSection[] = [
       { key: "Esc", description: "common.close" },
     ],
   },
+  {
+    id: "global",
+    title: "shortcuts.sections.global",
+    wide: true,
+    entries: [{ key: "", description: "common.refresh", desktopKey: "F5" }],
+  },
 ];
