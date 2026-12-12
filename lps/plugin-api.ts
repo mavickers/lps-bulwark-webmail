@@ -3,6 +3,9 @@ import { refreshMailView } from '@/lib/manual-mail-refresh';
 import { sessionClient } from '@/lib/plugin-sandbox/host-api-input';
 import { useEmailStore } from '@/stores/email-store';
 
+// The Mail page's own refresh while the page is mounted; it shows the toolbar's busy state.
+let pageRefresh: (() => Promise<void>) | null = null;
+
 /** Method → permission of the plugin API group `lps`, joined into PERM_PER_METHOD. */
 export const LPS_PERMS: Readonly<Record<string, Permission | null>> = {
   'lps.refreshMail': 'email:read',
@@ -22,7 +25,16 @@ export async function dispatchLps(method: string, _args: unknown[]): Promise<unk
 async function refreshMail(method: string): Promise<void> {
   const client = sessionClient(method);
   const before = useEmailStore.getState().error;
-  await refreshMailView(client);
+  await (pageRefresh ? pageRefresh() : refreshMailView(client));
   const after = useEmailStore.getState().error;
   if (after && after !== before) throw new Error(after);
+}
+
+/** The Mail page hands over its refresh; returns the function that takes it back. */
+export function registerMailRefresh(refresh: () => Promise<void>): () => void {
+  pageRefresh = refresh;
+
+  return () => {
+    if (pageRefresh === refresh) pageRefresh = null;
+  };
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InstalledPlugin } from '@/lib/plugin-types';
 import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
@@ -6,7 +6,7 @@ import { useEmailStore } from '@/stores/email-store';
 const refreshMailView = vi.fn(async () => undefined);
 vi.mock('@/lib/manual-mail-refresh', () => ({ refreshMailView: (...a: unknown[]) => refreshMailView(...(a as [])) }));
 
-import { LPS_PERMS, dispatchLps } from '@/lps/plugin-api';
+import { LPS_PERMS, dispatchLps, registerMailRefresh } from '@/lps/plugin-api';
 import { dispatchApiCall, PERM_PER_METHOD } from '@/lib/plugin-sandbox/host-api';
 
 function plugin(perms: string[]): InstalledPlugin {
@@ -18,6 +18,19 @@ function plugin(perms: string[]): InstalledPlugin {
 }
 
 const fakeClient = { id: 'client' };
+
+// Page refreshes registered by a test; released after it, also when an assertion fails.
+const registered: Array<() => void> = [];
+function register(refresh: () => Promise<void>): () => void {
+  const unregister = registerMailRefresh(refresh);
+  registered.push(unregister);
+
+  return unregister;
+}
+
+afterEach(() => {
+  registered.splice(0).forEach((unregister) => unregister());
+});
 
 beforeEach(() => {
   refreshMailView.mockClear();
@@ -51,6 +64,38 @@ describe('lps plugin api, host half', () => {
   it('rejects when the refresh replaces a stale error with a different one', async () => {
     useEmailStore.setState({ error: 'Old failure' });
     refreshMailView.mockImplementationOnce(async () => { useEmailStore.setState({ error: 'Network down' }); });
+
+    await expect(dispatchApiCall(plugin(['email:read']), 'lps.refreshMail', [])).rejects.toThrow('Network down');
+  });
+
+  it('uses the refresh the Mail page registered, until it unregisters', async () => {
+    const page = vi.fn(async () => undefined);
+    const unregister = register(page);
+
+    await dispatchApiCall(plugin(['email:read']), 'lps.refreshMail', []);
+    expect(page).toHaveBeenCalledTimes(1);
+    expect(refreshMailView).not.toHaveBeenCalled();
+
+    unregister();
+    await dispatchApiCall(plugin(['email:read']), 'lps.refreshMail', []);
+    expect(page).toHaveBeenCalledTimes(1);
+    expect(refreshMailView).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a newer page refresh when an older one unregisters', async () => {
+    const older = vi.fn(async () => undefined);
+    const newer = vi.fn(async () => undefined);
+    const unregisterOlder = register(older);
+    register(newer);
+
+    unregisterOlder();
+    await dispatchApiCall(plugin(['email:read']), 'lps.refreshMail', []);
+    expect(newer).toHaveBeenCalledTimes(1);
+    expect(older).not.toHaveBeenCalled();
+  });
+
+  it('rejects when the page refresh records a new error', async () => {
+    register(async () => { useEmailStore.setState({ error: 'Network down' }); });
 
     await expect(dispatchApiCall(plugin(['email:read']), 'lps.refreshMail', [])).rejects.toThrow('Network down');
   });

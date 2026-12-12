@@ -262,6 +262,7 @@ import { useSharedSentRecipients } from "@/hooks/use-shared-sent-recipients";
 import { quickReplyEnvelope, saveQuickReplyDraft } from "@/lib/outgoing/quick-reply-envelope";
 import { MailConversationSkeleton, MailSkeleton } from "@/components/boot-skeleton/mail-skeleton";
 import { useSkeletonLabels } from "@/components/boot-skeleton/use-skeleton-labels";
+import { registerMailRefresh } from "@/lps/plugin-api";
 
 export interface MailAppProps {
   /**
@@ -1736,6 +1737,7 @@ export function MailApp({ linkSegments: routeSegments }: MailAppProps = {}) {
       setIsManualRefreshing(false);
     }
   }, [client]);
+  useEffect(() => registerMailRefresh(handleManualRefresh), [handleManualRefresh]);
 
   // Intercept browser refresh gestures (F5, Ctrl/Cmd+R, pull-to-refresh)
   // and refresh mail data via JMAP instead of reloading the page.

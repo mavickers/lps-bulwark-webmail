@@ -1,5 +1,7 @@
 /** api.lps in the sandbox runtime: fails if a vendor merge drops our line from runtime.tsx. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import { cleanup, render, waitFor } from '@testing-library/react';
 
@@ -53,4 +55,14 @@ describe('api.lps in the sandbox', () => {
     const sent = hostWindow.postMessage.mock.calls.map((c) => c[0] as { type: string; method: string; args: unknown[] }).filter((m) => m.type === 'api-request');
     expect(sent.at(-1)).toMatchObject({ method: 'lps.refreshMail', args: [] });
   }, 30_000);
+});
+
+// The Mail page's two lines in mail-app.tsx: without them `u` still refreshes, but the Refresh button does not spin.
+describe('the Mail page registers its refresh', () => {
+  it('imports registerMailRefresh and registers handleManualRefresh', () => {
+    const source = readFileSync(path.resolve(__dirname, '../../components/mail/mail-app.tsx'), 'utf8');
+
+    expect(source).toContain('import { registerMailRefresh } from "@/lps/plugin-api";');
+    expect(source).toContain('useEffect(() => registerMailRefresh(handleManualRefresh), [handleManualRefresh]);');
+  });
 });
