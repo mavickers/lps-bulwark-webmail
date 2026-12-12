@@ -143,6 +143,7 @@ export function useRefreshGesture({ onRefresh, enabled = true }: UseRefreshGestu
     triggerRef.current = trigger;
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (!getDesktopBridge()) return;
       const isReloadKey =
         event.key === "F5" ||
         // The desktop app has no page reload: there Ctrl+R replies, from its Message menu.
