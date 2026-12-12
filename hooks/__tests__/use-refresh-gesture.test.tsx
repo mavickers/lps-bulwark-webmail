@@ -199,17 +199,22 @@ describe('useRefreshGesture pull-to-refresh indicator', () => {
 
   it('shows the spinner for keyboard reload too', async () => {
     const onRefresh = vi.fn();
-    render(<Harness onRefresh={onRefresh} />);
+    window.bulwarkDesktop = { version: 1 } as never;
+    try {
+      render(<Harness onRefresh={onRefresh} />);
 
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', cancelable: true }));
-    });
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', cancelable: true }));
+      });
 
-    expect(onRefresh).toHaveBeenCalledTimes(1);
-    expect(indicator()).toHaveAttribute('data-phase', 'refreshing');
+      expect(onRefresh).toHaveBeenCalledTimes(1);
+      expect(indicator()).toHaveAttribute('data-phase', 'refreshing');
 
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(indicator()).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(indicator()).toBeNull();
+    } finally {
+      window.bulwarkDesktop = undefined;
+    }
   });
 
   it('leaves Ctrl+R to the desktop app\'s menu, where it replies; F5 still refreshes there', () => {
@@ -228,13 +233,19 @@ describe('useRefreshGesture pull-to-refresh indicator', () => {
     }
   });
 
-  it('takes Ctrl+R in a browser, which would reload the page', () => {
+  it('leaves F5, Ctrl+R and Cmd+R to the browser, which reloads the page', () => {
     const onRefresh = vi.fn();
     render(<Harness onRefresh={onRefresh} />);
-    const ctrlR = new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, cancelable: true });
-    act(() => { window.dispatchEvent(ctrlR); });
-    expect(ctrlR.defaultPrevented).toBe(true);
-    expect(onRefresh).toHaveBeenCalledTimes(1);
+    const keys = [
+      new KeyboardEvent('keydown', { key: 'F5', cancelable: true }),
+      new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, cancelable: true }),
+      new KeyboardEvent('keydown', { key: 'r', metaKey: true, cancelable: true }),
+    ];
+    for (const key of keys) {
+      act(() => { window.dispatchEvent(key); });
+      expect(key.defaultPrevented).toBe(false);
+    }
+    expect(onRefresh).not.toHaveBeenCalled();
   });
 
   it('stays inert when disabled', () => {
