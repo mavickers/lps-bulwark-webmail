@@ -21,7 +21,7 @@ export const MAIL_SHORTCUTS = {
     { key: "s", description: "shortcuts.actions.star" },
     { key: "e", description: "shortcuts.actions.archive", feature: "archiveActionEnabled" },
     { key: "Del", description: "shortcuts.actions.delete" },
-    { key: "u", description: "shortcuts.actions.mark_unread", desktopPcKey: "Ctrl + U" },
+    { key: "Shift + U", description: "shortcuts.actions.mark_unread", desktopPcKey: "Ctrl + U" },
     { key: "Shift + I", description: "shortcuts.actions.mark_read", desktopWindowsKey: "Ctrl + Q" },
     { key: "!", description: "shortcuts.actions.toggle_spam" },
     // hooks/use-undo-shortcut.ts; `z` only with single-key shortcuts on.

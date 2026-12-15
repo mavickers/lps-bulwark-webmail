@@ -26,7 +26,7 @@ export function messageActionShortcut(
   options: { unread?: boolean; singleKeys: boolean },
 ): string | undefined {
   const entry = key === "read"
-    ? { key: options.unread ? "Shift + I" : "U", single: true }
+    ? { key: options.unread ? "Shift + I" : "Shift + U", single: true }
     : KEYS[key];
   if (!entry) return undefined;
   if (entry.single && !options.singleKeys) return undefined;

@@ -16,7 +16,7 @@ describe('Mail commands in the palette', () => {
     ['star', 's'],
     ['archive', 'e'],
     ['delete', '#'],
-    ['mark-unread', 'u'],
+    ['mark-unread', 'Shift + U'],
     ['mark-read', 'Shift + I'],
     ['spam', '!'],
   ])('has %s, shown with %s', (id, key) => {
