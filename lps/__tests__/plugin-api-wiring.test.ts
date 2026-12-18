@@ -75,11 +75,11 @@ describe('the Mail page registers its refresh', () => {
     expect(source).toContain('useEffect(() => registerMailRefresh(handleManualRefresh), [handleManualRefresh]);');
   });
 
-  // Without this line `j`/`k` stay the vendor's with a message open. `!showComposer` keeps them from closing an open reply.
+  // Without this line `j`/`k` stay the vendor's with a message open. `!showComposer` keeps them from closing an open reply, `!inlineApp` from opening mail behind an inline app.
   it('hands over whether a message is shown, its row step and its open function, on each render', () => {
     const source = readFileSync(path.resolve(__dirname, '../../components/mail/mail-app.tsx'), 'utf8');
 
-    expect(source).toContain('useEffect(() => registerMailReader(mvShell && !!selectedEmail && !cursorOnly && !showComposer && mailShortcutsApply, stepFrom, (email) => handleEmailSelect(email)));');
+    expect(source).toContain('useEffect(() => registerMailReader(mvShell && !!selectedEmail && !cursorOnly && !showComposer && mailShortcutsApply && !inlineApp, stepFrom, (email) => handleEmailSelect(email)));');
   });
 
   // The reader's markers that `n`/`p` find their stops by: a vendor rename makes the keys pass a message by, and nothing else reports it.

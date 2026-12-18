@@ -1738,7 +1738,7 @@ export function MailApp({ linkSegments: routeSegments }: MailAppProps = {}) {
     }
   }, [client]);
   useEffect(() => registerMailRefresh(handleManualRefresh), [handleManualRefresh]);
-  useEffect(() => registerMailReader(mvShell && !!selectedEmail && !cursorOnly && !showComposer && mailShortcutsApply, stepFrom, (email) => handleEmailSelect(email)));
+  useEffect(() => registerMailReader(mvShell && !!selectedEmail && !cursorOnly && !showComposer && mailShortcutsApply && !inlineApp, stepFrom, (email) => handleEmailSelect(email)));
 
   // Intercept browser refresh gestures (F5, Ctrl/Cmd+R, pull-to-refresh)
   // and refresh mail data via JMAP instead of reloading the page.

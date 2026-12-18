@@ -151,10 +151,15 @@ describe('lps.stepMailList', () => {
   beforeEach(() => {
     step.mockReset().mockImplementation((d: 1 | -1) => ({ id: d === 1 ? 'below' : 'above' }));
     open.mockClear();
+    useEmailStore.setState({
+      selectedEmail: { id: 'here' } as never,
+      listRows: [{ key: 'above', members: [] }, { key: 'newest', members: ['here', 'older'] }, { key: 'below', members: [] }] as never,
+    });
   });
   afterEach(() => {
     unregister?.();
     unregister = null;
+    useEmailStore.setState({ selectedEmail: null, listRows: null });
   });
 
   it('opens the row the page\'s step returns, in the direction asked', async () => {
@@ -167,13 +172,44 @@ describe('lps.stepMailList', () => {
     expect(open.mock.calls).toEqual([[{ id: 'below' }], [{ id: 'above' }]]);
   });
 
-  it('stays at the end of the list', async () => {
+  // The vendor's step answers the open row itself at an end (lib/list-step.ts), by its key or by another message of it.
+  it.each(['here', 'newest', 'older'])('stays at the end of the list, where the step answers %s of the open row', async (id) => {
+    step.mockReturnValue({ id });
+    unregister = registerMailReader(true, step, open);
+
+    await call('lps.stepMailList', 'next');
+
+    expect(step).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('stays when the step answers nothing', async () => {
     step.mockReturnValue(null);
     unregister = registerMailReader(true, step, open);
 
     await call('lps.stepMailList', 'next');
 
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it('does nothing for an open message that has no row in the list', async () => {
+    useEmailStore.setState({ selectedEmail: { id: 'from-search' } as never });
+    unregister = registerMailReader(true, step, open);
+
+    await call('lps.stepMailList', 'next');
+
+    expect(step).not.toHaveBeenCalled();
+  });
+
+  it('steps by the message key when the list has no rows', async () => {
+    useEmailStore.setState({ listRows: null });
+    unregister = registerMailReader(true, step, open);
+
+    await call('lps.stepMailList', 'next');
+    step.mockReturnValue({ id: 'here' });
+    await call('lps.stepMailList', 'next');
+
+    expect(open.mock.calls).toEqual([[{ id: 'below' }]]);
   });
 
   it('does nothing while no message is shown, and after the page is gone', async () => {
@@ -245,12 +281,29 @@ const p = () => call('lps.stepConversation', 'previous');
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe('lps.stepConversation', () => {
+  let leave: () => void = () => {};
+  const show = (shown: boolean) => { leave = registerMailReader(shown, () => null, () => undefined); };
+
   beforeEach(() => {
     useEmailStore.setState({ selectedEmail: { id: 'open' } as never });
+    show(true);
   });
   afterEach(() => {
+    leave();
     document.body.innerHTML = '';
     useEmailStore.setState({ selectedEmail: null });
+  });
+
+  it('does nothing while no message is shown or a composer is open, and without the Mail page', async () => {
+    reader(before(card('a')) + openHeader);
+
+    show(false);
+    await p();
+    expect(focused()).toBe('body');
+
+    leave();
+    await p();
+    expect(focused()).toBe('body');
   });
 
   it('starts from the open message: p selects the message before it, n the message after it', async () => {
@@ -378,7 +431,8 @@ describe('lps.stepConversation', () => {
     await p();
     await p();
     document.getElementById('list')!.focus();
-    registerMailReader(false, () => null, () => undefined)();
+    show(false);
+    show(true);
     await p();
 
     expect(focused()).toBe('card:c');

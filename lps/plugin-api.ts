@@ -1,6 +1,8 @@
+import type { Email } from '@/lib/jmap/types';
 import type { InstalledPlugin, Permission } from '@/lib/plugin-types';
 import { refreshMailView } from '@/lib/manual-mail-refresh';
 import { sessionClient } from '@/lib/plugin-sandbox/host-api-input';
+import { emailKeyFor } from '@/lib/thread-utils';
 import { useEmailStore } from '@/stores/email-store';
 import { setKeyCondition, setKeyState } from './plugin-keys';
 
@@ -171,6 +173,9 @@ function startIndex(root: HTMLElement, stops: HTMLElement[], forward: boolean): 
 
 /** `n`/`p`: moves the keyboard focus to the next or previous stop of the open conversation. Opens nothing; stays at the ends. */
 function stepConversation(to: Direction): void {
+  // As the vendor's Mail keys: none while a composer is open or no message is shown.
+  if (!reader?.shown) return;
+
   const root = document.querySelector<HTMLElement>('[data-reader-scroll]');
   if (!root) return;
 
@@ -187,8 +192,22 @@ function stepConversation(to: Direction): void {
 async function stepMailList(to: Direction): Promise<void> {
   if (!reader?.shown) return;
 
-  const email = reader.step(to === 'next' ? 1 : -1);
-  if (email) await reader.open(email as never);
+  const { selectedEmail, listRows } = useEmailStore.getState();
+  if (!selectedEmail) return;
+
+  const openKey = emailKeyFor(selectedEmail);
+  const row = listRows?.find((r) => r.key === openKey || r.members.includes(openKey));
+  // The vendor's step answers the first or last row for a message that has no row; the keys do nothing there.
+  if (listRows && listRows.length > 0 && !row) return;
+
+  const email = reader.step(to === 'next' ? 1 : -1) as Email | null | undefined;
+  if (!email) return;
+
+  // At an end the vendor's step answers the open row itself; opening it would load the message again.
+  const key = emailKeyFor(email);
+  if (key === openKey || row?.key === key || row?.members.includes(key)) return;
+
+  await reader.open(email as never);
 }
 
 // The store keeps its failures in `error` and does not clear it on success; only a changed value is new.
