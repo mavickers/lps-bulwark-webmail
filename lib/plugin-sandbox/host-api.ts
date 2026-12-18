@@ -2213,7 +2213,7 @@ export async function dispatchApiCall(
     if (assistant !== NOT_MINE) return assistant;
   }
 
-  if (method in LPS_PERMS) return dispatchLps(method, args);
+  if (method in LPS_PERMS) return dispatchLps(plugin, method, args);
   if (method in KEYSTORE_PERMS) return doKeystoreCall(plugin, method, args);
 
   switch (method) {

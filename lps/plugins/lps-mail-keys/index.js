@@ -1,30 +1,53 @@
 /* global module */
-// Single Mail keys: "u" refreshes the mail list.
+// Single Mail keys: "u" refreshes the mail list, "n"/"p" step through the open conversation,
+// and "j"/"k" open the next or previous conversation while a message is open.
 
 let api = null;
 
 // Mail is "/", "/mail" and "/mail/...", each with an optional locale in front.
 const MAIL_PATH = /^\/(?:[a-z]{2}(?:-[A-Z]{2})?(?:\/|$))?(?:mail(?:\/.*)?)?$/;
 
+// The keys that are the plugin's only in one state; in every other state they stay with the app.
+const CONDITIONS = { listNext: 'message-open', listPrevious: 'message-open' };
+
 function onMail(path) {
   return typeof path === 'string' && MAIL_PATH.test(path);
 }
 
+// A dialog, a menu or a popup is open: the key belongs to that.
+function applies(context) {
+  return !!context && !context.layerOpen && onMail(context.path);
+}
+
+function step(call, direction) {
+  return (context) => {
+    if (!applies(context)) return;
+
+    api.lps[call](direction).catch(() => {});
+  };
+}
+
 module.exports = {
+  // Returned and not caught: when the host refuses a condition the plugin must not start,
+  // or "j" and "k" would be the plugin's in every state.
   activate(hostApi) {
     api = hostApi;
+
+    return Promise.all(Object.entries(CONDITIONS).map(([keyId, state]) => api.lps.setKeyCondition(keyId, state)));
   },
   shortcuts: {
     refresh: {
       keys: 'u',
       label: 'Refresh the mail list',
       handler(context) {
-        // A dialog, a menu or a popup is open: the key belongs to that.
-        if (!context || context.layerOpen) return;
-        if (!onMail(context.path)) return;
+        if (!applies(context)) return;
 
         api.lps.refreshMail().catch(() => api.toast.error('The mail list could not be refreshed'));
       },
     },
+    conversationNext: { keys: 'n', label: 'Next message of the open conversation', handler: step('stepConversation', 'next') },
+    conversationPrevious: { keys: 'p', label: 'Previous message of the open conversation', handler: step('stepConversation', 'previous') },
+    listNext: { keys: 'j', label: 'Next conversation, while a message is open', handler: step('stepMailList', 'next') },
+    listPrevious: { keys: 'k', label: 'Previous conversation, while a message is open', handler: step('stepMailList', 'previous') },
   },
 };

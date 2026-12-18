@@ -2,11 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InstalledPlugin } from '@/lib/plugin-types';
 import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
+import { usePolicyStore } from '@/stores/policy-store';
+import { DEFAULT_POLICY } from '@/lib/admin/types';
 
 const refreshMailView = vi.fn(async () => undefined);
 vi.mock('@/lib/manual-mail-refresh', () => ({ refreshMailView: (...a: unknown[]) => refreshMailView(...(a as [])) }));
 
-import { LPS_PERMS, dispatchLps, registerMailRefresh } from '@/lps/plugin-api';
+import { LPS_PERMS, dispatchLps, registerMailReader, registerMailRefresh } from '@/lps/plugin-api';
+import { pluginKeyRecords } from '@/lps/plugin-keys';
+import { registerShortcuts } from '@/lib/plugin-sandbox/shortcuts';
+import type { SandboxInstance } from '@/lib/plugin-sandbox/host-bridge';
 import { dispatchApiCall, PERM_PER_METHOD } from '@/lib/plugin-sandbox/host-api';
 
 function plugin(perms: string[]): InstalledPlugin {
@@ -40,7 +45,9 @@ beforeEach(() => {
 
 describe('lps plugin api, host half', () => {
   it('maps lps.refreshMail to email:read, and PERM_PER_METHOD has it', () => {
-    expect(LPS_PERMS).toEqual({ 'lps.refreshMail': 'email:read' });
+    expect(LPS_PERMS).toEqual({
+      'lps.refreshMail': 'email:read', 'lps.setKeyCondition': 'ui:keyboard', 'lps.stepConversation': 'email:read', 'lps.stepMailList': 'email:read',
+    });
     expect(PERM_PER_METHOD['lps.refreshMail']).toBe('email:read');
   });
 
@@ -114,6 +121,348 @@ describe('lps plugin api, host half', () => {
 
   it('answers an unknown lps method as the vendor does', async () => {
     await expect(dispatchApiCall(plugin(['email:read']), 'lps.nothing', [])).rejects.toThrow('Unknown API method "lps.nothing"');
-    await expect(dispatchLps('lps.nothing', [])).rejects.toThrow('Unknown API method "lps.nothing"');
+    await expect(dispatchLps({ id: 'p' }, 'lps.nothing', [])).rejects.toThrow('Unknown API method "lps.nothing"');
+  });
+});
+
+const all = ['ui:keyboard', 'email:read'];
+const call = (method: string, ...args: unknown[]) => dispatchApiCall(plugin(all), method, args);
+
+describe('lps.setKeyCondition', () => {
+  it('records the condition under the calling plugin', async () => {
+    await call('lps.setKeyCondition', 'listNext', 'message-open');
+    const dispose = registerShortcuts({ pluginId: 'lps-mail-keys', invokeHook: vi.fn() } as unknown as SandboxInstance, [{ id: 'listNext', keys: 'j', label: 'x' }]);
+
+    expect(pluginKeyRecords().find((r) => r.shortcutId === 'listNext')).toMatchObject({ pluginId: 'lps-mail-keys', condition: 'message-open' });
+    dispose();
+  });
+
+  it('rejects an unknown state, and a plugin without ui:keyboard', async () => {
+    await expect(call('lps.setKeyCondition', 'listNext', 'anything')).rejects.toThrow('unknown state "anything"');
+    await expect(dispatchApiCall(plugin(['email:read']), 'lps.setKeyCondition', ['listNext', 'message-open'])).rejects.toThrow('lacks permission "ui:keyboard"');
+  });
+});
+
+describe('lps.stepMailList', () => {
+  const step = vi.fn();
+  const open = vi.fn(async () => undefined);
+  let unregister: (() => void) | null = null;
+
+  beforeEach(() => {
+    step.mockReset().mockImplementation((d: 1 | -1) => ({ id: d === 1 ? 'below' : 'above' }));
+    open.mockClear();
+  });
+  afterEach(() => {
+    unregister?.();
+    unregister = null;
+  });
+
+  it('opens the row the page\'s step returns, in the direction asked', async () => {
+    unregister = registerMailReader(true, step, open);
+
+    await call('lps.stepMailList', 'next');
+    await call('lps.stepMailList', 'previous');
+
+    expect(step.mock.calls).toEqual([[1], [-1]]);
+    expect(open.mock.calls).toEqual([[{ id: 'below' }], [{ id: 'above' }]]);
+  });
+
+  it('stays at the end of the list', async () => {
+    step.mockReturnValue(null);
+    unregister = registerMailReader(true, step, open);
+
+    await call('lps.stepMailList', 'next');
+
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('does nothing while no message is shown, and after the page is gone', async () => {
+    unregister = registerMailReader(false, step, open);
+    await call('lps.stepMailList', 'next');
+    unregister();
+    unregister = registerMailReader(true, step, open);
+    unregister();
+    await call('lps.stepMailList', 'next');
+
+    expect(step).not.toHaveBeenCalled();
+  });
+
+  it('refuses a direction that is not next or previous, and a plugin without email:read', async () => {
+    await expect(call('lps.stepMailList', 'down')).rejects.toThrow('the direction must be "next" or "previous"');
+    await expect(call('lps.stepConversation')).rejects.toThrow('the direction must be "next" or "previous"');
+    await expect(dispatchApiCall(plugin(['ui:keyboard']), 'lps.stepMailList', ['next'])).rejects.toThrow('lacks permission "email:read"');
+  });
+
+  it('the registration is the key state message-open, and a newer page keeps it when an older one leaves', async () => {
+    const j = { pluginId: 'lps-mail-keys', invokeHook: vi.fn(async () => undefined) } as unknown as SandboxInstance;
+    const older = registerMailReader(true, step, open);
+    unregister = registerMailReader(true, step, open);
+    older();
+    usePolicyStore.setState({ policy: { ...DEFAULT_POLICY, features: { ...DEFAULT_POLICY.features, pluginSingleKeysEnabled: true } } });
+    await call('lps.setKeyCondition', 'listNext', 'message-open');
+    const dispose = registerShortcuts(j, [{ id: 'listNext', keys: 'j', label: 'x' }]);
+    const press = () => {
+      const ev = new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true });
+      document.body.dispatchEvent(ev);
+
+      return ev.defaultPrevented;
+    };
+
+    try {
+      expect(press()).toBe(true);
+      unregister();
+      expect(press()).toBe(false);
+    } finally {
+      dispose();
+      usePolicyStore.setState({ policy: DEFAULT_POLICY });
+    }
+  });
+});
+
+// The reader as the vendor draws it: two messages before the open one (the count button between them), the open message unfolded, one after.
+function reader(html: string): HTMLElement {
+  document.body.innerHTML = `<div id="list" tabindex="0"></div><div data-reader-scroll="">${html}</div>`;
+
+  return document.querySelector<HTMLElement>('[data-reader-scroll]')!;
+}
+const card = (id: string) => `<button data-mv-conversation-card="" data-email-id="${id}">${id}</button>`;
+const unfolded = (id: string) => `<div data-mv-conversation-expanded="" data-email-id="${id}" tabindex="-1"><div role="button" tabindex="0" data-mv-conversation-header="">${id}</div><iframe title="body"></iframe></div>`;
+const more = '<div><button data-mv-conversation-more="">3</button></div>';
+const openHeader = '<div data-mv-open-header=""><button id="sender">sender</button></div><div data-reader-body="" tabindex="-1" id="open-body"></div>';
+const openFolded = (id: string) => `<div data-mv-open-folded="">${card(id)}</div>`;
+const before = (html: string) => `<div data-mv-conversation-before="">${html}</div>`;
+const after = (html: string) => `<div data-mv-conversation-after="">${html}</div>`;
+const focused = () => {
+  const el = document.activeElement as HTMLElement;
+  if (el.matches('[data-mv-open-header]')) return 'open-header';
+  if (el.matches('[data-mv-conversation-more]')) return 'more';
+  if (el === document.body) return 'body';
+
+  return `${el.matches('button') ? 'card' : 'header'}:${el.closest('[data-email-id]')?.getAttribute('data-email-id')}`;
+};
+const n = () => call('lps.stepConversation', 'next');
+const p = () => call('lps.stepConversation', 'previous');
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+describe('lps.stepConversation', () => {
+  beforeEach(() => {
+    useEmailStore.setState({ selectedEmail: { id: 'open' } as never });
+  });
+  afterEach(() => {
+    document.body.innerHTML = '';
+    useEmailStore.setState({ selectedEmail: null });
+  });
+
+  it('starts from the open message: p selects the message before it, n the message after it', async () => {
+    reader(before(card('a') + card('b')) + openHeader + after(card('z')));
+
+    await p();
+    expect(focused()).toBe('card:b');
+
+    reader(before(card('a') + card('b')) + openHeader + after(card('z')));
+    useEmailStore.setState({ selectedEmail: { id: 'open2' } as never });
+    await n();
+    expect(focused()).toBe('card:z');
+  });
+
+  it('does nothing on the first n when the open message is the last', async () => {
+    reader(before(card('a')) + openHeader);
+
+    await n();
+
+    expect(focused()).toBe('body');
+  });
+
+  it('walks every stop in the order of the page and stays at both ends', async () => {
+    reader(before(card('a') + more + unfolded('b')) + openHeader + after(card('z')));
+
+    await p();
+    expect(focused()).toBe('header:b');
+    await p();
+    expect(focused()).toBe('more');
+    await p();
+    expect(focused()).toBe('card:a');
+    await p();
+    expect(focused()).toBe('card:a');
+    await n();
+    await n();
+    await n();
+    expect(focused()).toBe('open-header');
+    await n();
+    expect(focused()).toBe('card:z');
+    await n();
+    expect(focused()).toBe('card:z');
+  });
+
+  it('marks the selected stop with an outline and removes it when the focus leaves', async () => {
+    reader(before(card('a')) + openHeader);
+
+    await p();
+    const stop = document.activeElement as HTMLElement;
+    expect(stop.style.outline).toContain('2px solid');
+    stop.blur();
+
+    expect(stop.style.outline).toBe('');
+  });
+
+  it('makes the unfolded open message a stop that Enter folds through the header\'s own click', async () => {
+    const root = reader(before(card('a')) + openHeader + after(card('z')));
+    const header = root.querySelector<HTMLElement>('[data-mv-open-header]')!;
+    const click = vi.fn();
+    header.addEventListener('click', click);
+
+    await p();
+    await n();
+
+    expect(focused()).toBe('open-header');
+    expect(header.getAttribute('role')).toBe('button');
+    expect(header.tabIndex).toBe(0);
+
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    header.dispatchEvent(enter);
+    header.querySelector('#sender')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    header.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true }));
+
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(enter.defaultPrevented).toBe(true);
+
+    await n();
+    await p();
+    header.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(click).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts from the message that holds the focus: an unfolded message\'s body, the open message\'s body', async () => {
+    const root = reader(before(card('a') + unfolded('b') + card('c')) + openHeader + after(card('z')));
+
+    root.querySelector<HTMLElement>('[data-mv-conversation-expanded]')!.focus();
+    await n();
+    expect(focused()).toBe('card:c');
+
+    root.querySelector<HTMLElement>('iframe')!.setAttribute('tabindex', '0');
+    root.querySelector<HTMLElement>('iframe')!.focus();
+    await p();
+    expect(focused()).toBe('card:a');
+
+    root.querySelector<HTMLElement>('#open-body')!.focus();
+    await n();
+    expect(focused()).toBe('card:z');
+  });
+
+  it('goes on from the remembered stop when the focus is outside the reader', async () => {
+    reader(before(card('a') + card('b') + card('c')) + openHeader);
+
+    await p();
+    await p();
+    document.getElementById('list')!.focus();
+    await p();
+
+    expect(focused()).toBe('card:a');
+  });
+
+  it('forgets the remembered stop when another message is opened', async () => {
+    reader(before(card('a') + card('b') + card('c')) + openHeader);
+
+    await p();
+    await p();
+    document.getElementById('list')!.focus();
+    useEmailStore.setState({ selectedEmail: { id: 'other' } as never });
+    await p();
+
+    expect(focused()).toBe('card:c');
+  });
+
+  it('forgets the remembered stop when the message is closed and opened again', async () => {
+    reader(before(card('a') + card('b') + card('c')) + openHeader);
+
+    await p();
+    await p();
+    document.getElementById('list')!.focus();
+    registerMailReader(false, () => null, () => undefined)();
+    await p();
+
+    expect(focused()).toBe('card:c');
+  });
+
+  it('puts the focus back after a fold or an unfold replaced the selected element', async () => {
+    const root = reader(before(card('a') + card('b')) + openHeader);
+
+    await p();
+    expect(focused()).toBe('card:b');
+    root.querySelector('[data-email-id="b"]')!.outerHTML = unfolded('b');
+    await tick();
+    expect(focused()).toBe('header:b');
+
+    root.querySelector('[data-mv-conversation-expanded]')!.outerHTML = card('b');
+    await tick();
+    expect(focused()).toBe('card:b');
+  });
+
+  it('puts the focus back on the open message through its fold and unfold, and patches the new header', async () => {
+    const root = reader(before(card('a')) + openHeader + after(card('z')));
+
+    await p();
+    await n();
+    root.querySelector('[data-mv-open-header]')!.outerHTML = openFolded('open');
+    await tick();
+    expect(focused()).toBe('card:open');
+
+    root.querySelector('[data-mv-open-folded]')!.outerHTML = '<div data-mv-open-header=""></div>';
+    await tick();
+    expect(focused()).toBe('open-header');
+    expect(document.activeElement!.getAttribute('role')).toBe('button');
+  });
+
+  it('does not take the focus back when the user moved it before the page changed', async () => {
+    const root = reader(before(card('a') + card('b')) + openHeader);
+
+    await p();
+    document.getElementById('list')!.focus();
+    root.querySelector('[data-email-id="b"]')!.outerHTML = unfolded('b');
+    await tick();
+
+    expect(document.activeElement!.id).toBe('list');
+  });
+
+  it('goes on from the place of the count button after Enter removed it', async () => {
+    const root = reader(before(card('a') + more + card('d')) + openHeader);
+
+    await p();
+    await p();
+    expect(focused()).toBe('more');
+    root.querySelector('[data-mv-conversation-more]')!.parentElement!.outerHTML = card('b') + card('c');
+    await tick();
+    expect(focused()).toBe('body');
+    await n();
+    expect(focused()).toBe('card:b');
+
+    reader(before(card('a') + more + card('d')) + openHeader);
+    useEmailStore.setState({ selectedEmail: { id: 'again' } as never });
+    await p();
+    await p();
+    document.querySelector('[data-mv-conversation-more]')!.parentElement!.outerHTML = card('b') + card('c');
+    await tick();
+    await p();
+    expect(focused()).toBe('card:a');
+  });
+
+  it('does nothing without a reader, and in a message that is not a conversation', async () => {
+    document.body.innerHTML = card('outside');
+    await n();
+    expect(focused()).toBe('body');
+
+    reader('<div id="plain"></div>');
+    await p();
+    expect(focused()).toBe('body');
+  });
+
+  it('finds no stop outside the reader', async () => {
+    reader(before(card('a')) + openHeader);
+    document.body.insertAdjacentHTML('afterbegin', card('outside'));
+
+    await p();
+    await p();
+
+    expect(focused()).toBe('card:a');
   });
 });

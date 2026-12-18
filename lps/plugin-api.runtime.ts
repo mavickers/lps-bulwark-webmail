@@ -1,11 +1,18 @@
 // Plugin-frame half of lps/plugin-api.ts. Imports no stores: it runs in every plugin frame.
 
 type CallApi = (method: string, args: unknown[], timeoutMs?: number) => Promise<unknown>;
+type Direction = 'next' | 'previous';
 
 /** The plugin's `api.lps`. */
 export function lpsRuntime(callApi: CallApi) {
   return {
     /** Refreshes the mail list as the Refresh button does (email:read). */
     refreshMail: () => callApi('lps.refreshMail', []) as Promise<void>,
+    /** Limits one of the plugin's keys to a state ('message-open'); call it from `activate` and return the promise (ui:keyboard). */
+    setKeyCondition: (keyId: string, state: string) => callApi('lps.setKeyCondition', [keyId, state]) as Promise<void>,
+    /** Moves the keyboard focus to the next or previous message of the open conversation (email:read). */
+    stepConversation: (direction: Direction) => callApi('lps.stepConversation', [direction]) as Promise<void>,
+    /** With a message open, opens the next or previous row of the mail list (email:read). */
+    stepMailList: (direction: Direction) => callApi('lps.stepMailList', [direction]) as Promise<void>,
   };
 }

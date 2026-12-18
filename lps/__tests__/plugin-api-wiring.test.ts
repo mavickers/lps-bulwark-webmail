@@ -54,6 +54,15 @@ describe('api.lps in the sandbox', () => {
     void g.__pluginApi!.lps!.refreshMail().catch(() => {});
     const sent = hostWindow.postMessage.mock.calls.map((c) => c[0] as { type: string; method: string; args: unknown[] }).filter((m) => m.type === 'api-request');
     expect(sent.at(-1)).toMatchObject({ method: 'lps.refreshMail', args: [] });
+
+    const lps = g.__pluginApi!.lps as unknown as Record<string, (...a: unknown[]) => Promise<void>>;
+    const last = () => hostWindow.postMessage.mock.calls.map((c) => c[0] as { type: string; method: string; args: unknown[] }).filter((m) => m.type === 'api-request').at(-1);
+    void lps.setKeyCondition('listNext', 'message-open').catch(() => {});
+    expect(last()).toMatchObject({ method: 'lps.setKeyCondition', args: ['listNext', 'message-open'] });
+    void lps.stepConversation('next').catch(() => {});
+    expect(last()).toMatchObject({ method: 'lps.stepConversation', args: ['next'] });
+    void lps.stepMailList('previous').catch(() => {});
+    expect(last()).toMatchObject({ method: 'lps.stepMailList', args: ['previous'] });
   }, 30_000);
 });
 
@@ -62,7 +71,29 @@ describe('the Mail page registers its refresh', () => {
   it('imports registerMailRefresh and registers handleManualRefresh', () => {
     const source = readFileSync(path.resolve(__dirname, '../../components/mail/mail-app.tsx'), 'utf8');
 
-    expect(source).toContain('import { registerMailRefresh } from "@/lps/plugin-api";');
+    expect(source).toContain('import { registerMailReader, registerMailRefresh } from "@/lps/plugin-api";');
     expect(source).toContain('useEffect(() => registerMailRefresh(handleManualRefresh), [handleManualRefresh]);');
+  });
+
+  // Without this line `j`/`k` stay the vendor's with a message open. `!showComposer` keeps them from closing an open reply.
+  it('hands over whether a message is shown, its row step and its open function, on each render', () => {
+    const source = readFileSync(path.resolve(__dirname, '../../components/mail/mail-app.tsx'), 'utf8');
+
+    expect(source).toContain('useEffect(() => registerMailReader(mvShell && !!selectedEmail && !cursorOnly && !showComposer && mailShortcutsApply, stepFrom, (email) => handleEmailSelect(email)));');
+  });
+
+  // The reader's markers that `n`/`p` find their stops by: a vendor rename makes the keys pass a message by, and nothing else reports it.
+  it('the reader still has the markers of the stops', () => {
+    const source = readFileSync(path.resolve(__dirname, '../../components/email/email-viewer.tsx'), 'utf8');
+
+    for (const marker of ['data-reader-scroll=""', 'data-mv-conversation-card=""', 'data-mv-conversation-header=""', 'data-mv-conversation-more=""', 'data-mv-conversation-expanded=""', 'data-mv-open-folded=""', 'data-mv-open-header={', 'data-mv-conversation-before=""', 'data-mv-conversation-after=""']) {
+      expect(source).toContain(marker);
+    }
+  });
+
+  it('the host passes the calling plugin to our dispatcher', () => {
+    const source = readFileSync(path.resolve(__dirname, '../../lib/plugin-sandbox/host-api.ts'), 'utf8');
+
+    expect(source).toContain('if (method in LPS_PERMS) return dispatchLps(plugin, method, args);');
   });
 });
