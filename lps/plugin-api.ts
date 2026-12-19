@@ -14,7 +14,7 @@ interface MailReader {
   open: (email: never) => unknown;
 }
 
-// What `n`/`p` last selected in the open conversation. `before` is the stop above it, for when the stop itself is removed.
+// What `n`/`p` or a click last selected in the open conversation. `before` is the stop above it, which takes its place when the stop is removed.
 interface StopMemory {
   openId: string | null;
   key: string;
@@ -176,9 +176,11 @@ function restoreFocus(): void {
   const stops = stopsOf(watched);
   const again = stops.find((el) => stopKey(el) === memory!.key);
 
-  // The count button is gone for good; the next `n` or `p` goes on from its place.
-  if (again) select(again, stops);
-  else memory.held = false;
+  // The count button is gone for good: the message above it is selected, and the next `n` goes to the first message it showed.
+  const next = again ?? stops.find((el) => stopKey(el) === memory!.before);
+
+  if (next) select(next, stops);
+  else memory = null;
 }
 
 // The focus moved: the selection is held only while its own element has the focus, and the mark follows the place the next step starts from.
@@ -223,8 +225,16 @@ function currentStop(root: HTMLElement, stops: HTMLElement[]): HTMLElement | nul
   if (focused) return focused;
 
   const key = memory?.key ?? OPEN;
+  const stop = stops.find((el) => stopKey(el) === key);
+  if (stop || !memory) return stop ?? null;
 
-  return stops.find((el) => stopKey(el) === key) ?? null;
+  // The remembered stop was removed (the count button after a click): the stop that was above it takes its place.
+  const above = stops.find((el) => stopKey(el) === memory!.before);
+
+  if (above) remember(above, stops, false);
+  else memory = null;
+
+  return above ?? null;
 }
 
 // Marks the stop the next `n` or `p` starts from, so the open message is marked as soon as its conversation shows.
@@ -240,14 +250,8 @@ function showStart(): void {
 
 function startIndex(root: HTMLElement, stops: HTMLElement[], forward: boolean): number | null {
   const from = currentStop(root, stops);
-  if (from) return stops.indexOf(from) + (forward ? 1 : -1);
-  if (!memory) return null;
 
-  // The remembered stop was removed: go on from the stop that was above it.
-  const above = memory.before === null ? -1 : stops.findIndex((el) => stopKey(el) === memory!.before);
-  if (memory.before !== null && above < 0) return null;
-
-  return forward ? above + 1 : above;
+  return from ? stops.indexOf(from) + (forward ? 1 : -1) : null;
 }
 
 /** `n`/`p`: moves the keyboard focus to the next or previous stop of the open conversation. Opens nothing; stays at the ends. */

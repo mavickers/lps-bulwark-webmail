@@ -554,7 +554,7 @@ describe('lps.stepConversation', () => {
     expect(document.activeElement!.id).toBe('list');
   });
 
-  it('goes on from the place of the count button after Enter removed it', async () => {
+  it('selects the message above the count button after Enter removed it, and n goes to the first message it showed', async () => {
     const root = reader(before(card('a') + more + card('d')) + openHeader);
 
     await p();
@@ -562,18 +562,25 @@ describe('lps.stepConversation', () => {
     expect(focused()).toBe('more');
     root.querySelector('[data-mv-conversation-more]')!.parentElement!.outerHTML = card('b') + card('c');
     await tick();
+    expect(focused()).toBe('card:a');
+    expect(markedStop()).toBe('a');
+    await n();
+    expect(focused()).toBe('card:b');
+  });
+
+  it('marks the message above the count button after a click removed it, without taking the focus', async () => {
+    const root = reader(before(card('a') + more + card('d')) + openHeader);
+    show(true);
+
+    const button = root.querySelector<HTMLElement>('[data-mv-conversation-more]')!;
+    button.click();
+    button.parentElement!.outerHTML = card('b') + card('c');
+    await tick();
+
+    expect(markedStop()).toBe('a');
     expect(focused()).toBe('body');
     await n();
     expect(focused()).toBe('card:b');
-
-    reader(before(card('a') + more + card('d')) + openHeader);
-    useEmailStore.setState({ selectedEmail: { id: 'again' } as never });
-    await p();
-    await p();
-    document.querySelector('[data-mv-conversation-more]')!.parentElement!.outerHTML = card('b') + card('c');
-    await tick();
-    await p();
-    expect(focused()).toBe('card:a');
   });
 
   it('does nothing without a reader, and in a message that is not a conversation', async () => {
