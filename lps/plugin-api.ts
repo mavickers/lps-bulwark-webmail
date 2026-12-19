@@ -13,6 +13,7 @@ interface MailReader {
   step: (direction: 1 | -1) => unknown;
   open: (email: never) => unknown;
   close: () => void;
+  cursor: ((email: never) => void) | null;
 }
 
 // What `n`/`p` or a click last selected in the open conversation. `before` is the stop above it, which takes its place when the stop is removed.
@@ -316,11 +317,12 @@ async function refreshMail(method: string): Promise<void> {
 }
 
 /**
- * The Mail page hands over, on each render, whether a message is shown, its row step and open functions, and what Escape does.
+ * The Mail page hands over, on each render, whether a message is shown, its row step and open functions, what Escape does,
+ * and how a row gets the list cursor (null outside the layout that has one).
  * `shown` is the key state `message-open`. Returns the function that takes them back.
  */
-export function registerMailReader<T>(shown: boolean, step: (direction: 1 | -1) => T | null | undefined, open: (email: T) => unknown, close: () => void): () => void {
-  const mine: MailReader = { shown, step, open: open as (email: never) => unknown, close };
+export function registerMailReader<T>(shown: boolean, step: (direction: 1 | -1) => T | null | undefined, open: (email: T) => unknown, close: () => void, cursor: ((email: T) => void) | null = null): () => void {
+  const mine: MailReader = { shown, step, open: open as (email: never) => unknown, close, cursor: cursor as MailReader['cursor'] };
 
   releaseSearchFocus();
 
@@ -338,9 +340,10 @@ export function registerMailReader<T>(shown: boolean, step: (direction: 1 | -1) 
   };
 }
 
-// Not part of the plugin API: a fix of the page, installed with the Mail page's first hand-over.
-// After Enter runs a search, the search field gives up the focus, so the single keys work in the results.
-// The vendor's form (components/search/search-box.tsx) keeps the focus; its field carries `data-search-input`.
+// Not part of the plugin API: two fixes of the page after Enter runs a search, installed with the Mail page's first hand-over.
+// The search field gives up the focus, so the single keys work in the results, and the first result gets the cursor,
+// so `j`/`k` do not start from a message that was open before. The vendor's form (components/search/search-box.tsx)
+// keeps the focus; its field carries `data-search-input`.
 // Trap: the field's blur handler hands a text that differs from the search in force to `setSearchQuery`, which
 // cancels the running search. So the blur waits until the store holds the typed text and the page has drawn it.
 let searchFocusReleased = false;
@@ -353,24 +356,48 @@ function releaseSearchFocus(): void {
     const active = document.activeElement;
     if (!field || !(active instanceof HTMLInputElement) || !field.contains(active)) return;
 
-    const inForce = () => document.activeElement === active && useEmailStore.getState().searchQuery === active.value;
-    let waiting = true;
-    const stop = () => {
-      waiting = false;
+    const text = active.value;
+    const selectedBefore = openEmailId();
+    const mail = () => useEmailStore.getState();
+    let phase: 'query' | 'results' | 'settling' | 'done' = 'query';
+    const finish = () => {
+      phase = 'done';
       unsubscribe();
     };
     const check = () => {
-      if (!waiting || !inForce()) return;
+      if (phase === 'query' && mail().searchQuery === text && active.value === text) {
+        phase = 'results';
+        setTimeout(() => { if (document.activeElement === active && mail().searchQuery === active.value) active.blur(); }, 50);
+      }
+      if (phase !== 'results' || mail().isLoading) return;
 
-      stop();
-      setTimeout(() => { if (inForce()) active.blur(); }, 50);
+      // The list draws its rows after the results arrive; a search with filters starts loading a moment after the text is set.
+      phase = 'settling';
+      setTimeout(() => {
+        if (phase !== 'settling') return;
+        if (mail().isLoading) { phase = 'results'; return; }
+
+        finish();
+        cursorOnFirstRow(text, selectedBefore);
+      }, 50);
     };
     const unsubscribe = useEmailStore.subscribe(check);
 
-    // A search that never takes the typed text (a trimmed one, a failed one) leaves the focus where it is.
-    setTimeout(stop, 3000);
+    // A search that never takes the typed text (a trimmed one, a failed one) leaves the focus and the cursor where they are.
+    setTimeout(finish, 10_000);
     check();
   });
+}
+
+// Not when the user moved the cursor or opened a message while the results loaded.
+function cursorOnFirstRow(text: string, selectedBefore: string | null): void {
+  const { searchQuery, emails, listRows } = useEmailStore.getState();
+  if (!reader?.cursor || reader.shown || searchQuery !== text || openEmailId() !== selectedBefore) return;
+
+  const byKey = new Map(emails.map((email) => [emailKeyFor(email), email] as const));
+  const first = listRows?.map((row) => byKey.get(row.key)).find(Boolean) ?? emails[0];
+
+  if (first) reader.cursor(first as never);
 }
 
 /** The Mail page hands over its refresh; returns the function that takes it back. */

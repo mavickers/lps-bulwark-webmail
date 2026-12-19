@@ -670,10 +670,115 @@ describe('the search field after Enter', () => {
     expect(document.activeElement).toBe(field());
 
     submit('search');
-    vi.advanceTimersByTime(3000);
+    vi.advanceTimersByTime(10_000);
     useEmailStore.setState({ searchQuery: 'invoice 2026' });
     vi.advanceTimersByTime(100);
     expect(document.activeElement).toBe(field());
+  });
+
+  describe('the cursor on the first result', () => {
+    const cursor = vi.fn();
+    let leave: () => void = () => {};
+    const results = () => useEmailStore.setState({
+      isLoading: false,
+      emails: [{ id: 'older' }, { id: 'newest' }, { id: 'second' }] as never,
+      listRows: [{ key: 'gone', members: [] }, { key: 'newest', members: ['older'] }, { key: 'second', members: [] }] as never,
+    });
+
+    beforeEach(() => {
+      cursor.mockClear();
+      leave = registerMailReader(false, () => null, () => undefined, () => undefined, cursor);
+      useEmailStore.setState({ selectedEmail: null, isLoading: false, emails: [], listRows: null });
+    });
+    afterEach(() => {
+      leave();
+      useEmailStore.setState({ selectedEmail: null, isLoading: false, emails: [], listRows: null });
+    });
+
+    it('goes on the first row that has a message, once the results have loaded', () => {
+      type('invoice');
+      submit('search');
+      useEmailStore.setState({ searchQuery: 'invoice', isLoading: true });
+      vi.advanceTimersByTime(500);
+      expect(cursor).not.toHaveBeenCalled();
+
+      results();
+      vi.advanceTimersByTime(50);
+      expect(cursor.mock.calls).toEqual([[{ id: 'newest' }]]);
+    });
+
+    it('waits when a search with filters starts loading a moment after its text is set', () => {
+      type('invoice');
+      submit('search');
+      useEmailStore.setState({ searchQuery: 'invoice' });
+      useEmailStore.setState({ isLoading: true });
+      vi.advanceTimersByTime(200);
+      expect(cursor).not.toHaveBeenCalled();
+
+      results();
+      vi.advanceTimersByTime(50);
+      expect(cursor).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes the first message when the list has no rows', () => {
+      type('invoice');
+      submit('search');
+      useEmailStore.setState({ searchQuery: 'invoice', isLoading: true });
+      results();
+      useEmailStore.setState({ listRows: null });
+      vi.advanceTimersByTime(50);
+
+      expect(cursor.mock.calls).toEqual([[{ id: 'older' }]]);
+    });
+
+    it('does nothing when the user moved the cursor, opened a message or searched again while the results loaded', () => {
+      type('invoice');
+      submit('search');
+      useEmailStore.setState({ searchQuery: 'invoice', isLoading: true });
+      useEmailStore.setState({ selectedEmail: { id: 'second' } as never });
+      results();
+      vi.advanceTimersByTime(50);
+
+      useEmailStore.setState({ selectedEmail: null });
+      type('other');
+      submit('search');
+      useEmailStore.setState({ searchQuery: 'other', isLoading: true });
+      useEmailStore.setState({ searchQuery: 'third' });
+      results();
+      vi.advanceTimersByTime(50);
+
+      leave();
+      leave = registerMailReader(true, () => null, () => undefined, () => undefined, cursor);
+      useEmailStore.setState({ searchQuery: '' });
+      type('shown');
+      submit('search');
+      useEmailStore.setState({ searchQuery: 'shown', isLoading: true });
+      results();
+      vi.advanceTimersByTime(50);
+
+      expect(cursor).not.toHaveBeenCalled();
+    });
+
+    it('does nothing in a layout without a list cursor, and with no results', () => {
+      leave();
+      leave = registerMailReader(false, () => null, () => undefined, () => undefined, null);
+      type('invoice');
+      submit('search');
+      useEmailStore.setState({ searchQuery: 'invoice', isLoading: true });
+      results();
+      vi.advanceTimersByTime(50);
+
+      leave();
+      leave = registerMailReader(false, () => null, () => undefined, () => undefined, cursor);
+      useEmailStore.setState({ searchQuery: '' });
+      type('nothing');
+      submit('search');
+      useEmailStore.setState({ searchQuery: 'nothing', isLoading: true });
+      useEmailStore.setState({ isLoading: false, emails: [], listRows: [] as never });
+      vi.advanceTimersByTime(50);
+
+      expect(cursor).not.toHaveBeenCalled();
+    });
   });
 
   it('leaves another form and another focused field alone', () => {
