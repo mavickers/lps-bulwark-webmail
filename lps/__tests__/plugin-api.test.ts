@@ -347,15 +347,24 @@ describe('lps.stepConversation', () => {
     expect(focused()).toBe('card:z');
   });
 
-  it('marks the selected stop with an outline and removes it when the focus leaves', async () => {
-    reader(before(card('a')) + openHeader);
+  it('marks only the selected stop, keeps the mark when the window loses the focus, and removes it when the focus goes elsewhere', async () => {
+    reader(before(card('a') + card('b')) + openHeader);
 
     await p();
-    const stop = document.activeElement as HTMLElement;
-    expect(stop.style.outline).toContain('2px solid');
-    stop.blur();
+    await p();
+    const marked = () => Array.from(document.querySelectorAll('[data-lps-selected]')).map((el) => el.getAttribute('data-email-id'));
+    expect(marked()).toEqual(['a']);
+    expect(document.getElementById('lps-selected-stop')!.textContent).toContain('[data-lps-selected] { outline: 2px solid');
 
-    expect(stop.style.outline).toBe('');
+    document.activeElement!.dispatchEvent(new FocusEvent('blur'));
+    expect(marked()).toEqual(['a']);
+
+    const stop = document.activeElement as HTMLElement;
+    document.getElementById('list')!.focus();
+    expect(marked()).toEqual([]);
+
+    stop.focus();
+    expect(marked()).toEqual(['a']);
   });
 
   it('makes the unfolded open message a stop that Enter folds through the header\'s own click', async () => {

@@ -27,6 +27,7 @@ interface StopMemory {
 const STOPS = 'button[data-mv-conversation-card], [data-mv-conversation-header], button[data-mv-conversation-more], [data-mv-open-header]';
 const OPEN = 'open';
 const MORE = 'more';
+const SELECTED = 'data-lps-selected';
 
 // The Mail page's own refresh while the page is mounted; it shows the toolbar's busy state.
 let pageRefresh: (() => Promise<void>) | null = null;
@@ -110,17 +111,30 @@ function focusedStop(root: HTMLElement, stops: HTMLElement[]): HTMLElement | nul
   return stops.find((el) => stopKey(el) === OPEN) ?? null;
 }
 
+// A mark of our own: the browser draws no focus ring when the key came from a message body.
+// A rule and an attribute, not an inline style on blur: the window losing the focus also blurs the element.
+function mark(el: HTMLElement | null): void {
+  if (!document.getElementById('lps-selected-stop')) {
+    const style = document.createElement('style');
+
+    style.id = 'lps-selected-stop';
+    style.textContent = `[${SELECTED}] { outline: 2px solid var(--color-ring) !important; outline-offset: -2px !important; }`;
+    document.head.appendChild(style);
+  }
+
+  for (const old of Array.from(document.querySelectorAll(`[${SELECTED}]`))) if (old !== el) old.removeAttribute(SELECTED);
+  el?.setAttribute(SELECTED, '');
+}
+
 function select(el: HTMLElement, stops: HTMLElement[]): void {
   const at = stops.indexOf(el);
 
   patchOpenHeader(el);
-  // An outline of our own: the browser draws no focus ring when the key came from a message body.
-  el.style.outline = '2px solid var(--color-ring)';
-  el.style.outlineOffset = '-2px';
-  el.addEventListener('blur', () => { el.style.outline = ''; el.style.outlineOffset = ''; }, { once: true });
   el.focus();
   el.scrollIntoView?.({ block: 'nearest' });
   memory = { openId: openEmailId(), key: stopKey(el), before: at > 0 ? stopKey(stops[at - 1]) : null, el, held: true };
+  // After the focus: the focus event of the step itself clears the mark of the stop before.
+  mark(el);
 }
 
 // A fold or an unfold replaces the focused element; the focus goes back to the same message's new element.
@@ -136,8 +150,13 @@ function restoreFocus(): void {
   else memory.held = false;
 }
 
+// The focus went to another element: the selection is no longer shown and no longer held, until the focus comes back.
 function onFocusIn(e: FocusEvent): void {
-  if (memory && e.target !== memory.el) memory.held = false;
+  if (!memory) return;
+
+  // The focus came back to the selected stop (after a menu, or a moment in another element).
+  memory.held = e.target === memory.el;
+  mark(memory.held ? memory.el : null);
 }
 
 // A new reader element is a newly opened message: nothing is remembered from the one before.
