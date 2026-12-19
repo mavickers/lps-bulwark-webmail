@@ -403,6 +403,27 @@ describe('lps.stepConversation', () => {
     expect(markedStop()).toBeNull();
   });
 
+  it('selects the message the user clicks, through the replacement of its element, and n and p go on from it', async () => {
+    const root = reader(before(card('a') + card('b') + card('c')) + openHeader);
+    show(true);
+    expect(markedStop()).toBe('open-header');
+
+    const b = root.querySelector<HTMLElement>('[data-email-id="b"]')!;
+    b.click();
+    expect(markedStop()).toBe('b');
+    b.outerHTML = unfolded('b');
+    await tick();
+    expect(document.querySelector('[data-lps-selected]')!.closest('[data-email-id]')!.getAttribute('data-email-id')).toBe('b');
+    expect(focused()).toBe('body');
+
+    await p();
+    expect(focused()).toBe('card:a');
+    root.querySelector<HTMLElement>('#sender')!.click();
+    expect(markedStop()).toBe('open-header');
+    await p();
+    expect(focused()).toBe('card:c');
+  });
+
   it('marks nothing while no plugin has called the group', async () => {
     vi.resetModules();
     const fresh = await import('@/lps/plugin-api');

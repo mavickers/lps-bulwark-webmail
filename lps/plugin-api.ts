@@ -44,6 +44,8 @@ let watched: HTMLElement | null = null;
 let watcher: MutationObserver | null = null;
 // Set by the first call of a plugin: without a plugin that uses this group, nothing on the page is marked.
 let inUse = false;
+// Whether the focus moved after the last step or click: the newer of the two says where the next step starts.
+let focusNewer = false;
 
 /** Method → permission of the plugin API group `lps`, joined into PERM_PER_METHOD. */
 export const LPS_PERMS: Readonly<Record<string, Permission | null>> = {
@@ -110,19 +112,37 @@ function stopsOf(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(STOPS)).filter((el) => !el.closest('[hidden], [inert], [aria-hidden="true"]'));
 }
 
-// The stop of the message that holds the focus: the stop itself, an unfolded message's body, or the open message.
-function focusedStop(root: HTMLElement, stops: HTMLElement[]): HTMLElement | null {
-  const active = document.activeElement;
-  if (!(active instanceof HTMLElement) || !root.contains(active)) return null;
+// The stop of the message that holds an element: the stop itself, an unfolded message's body, or the open message.
+function stopOf(el: unknown, root: HTMLElement, stops: HTMLElement[]): HTMLElement | null {
+  if (!(el instanceof HTMLElement) || !root.contains(el)) return null;
 
-  const own = active.closest<HTMLElement>(STOPS);
+  const own = el.closest<HTMLElement>(STOPS);
   if (own && stops.includes(own)) return own;
 
-  const unfolded = active.closest('[data-mv-conversation-expanded]')?.querySelector<HTMLElement>('[data-mv-conversation-header]');
+  const unfolded = el.closest('[data-mv-conversation-expanded]')?.querySelector<HTMLElement>('[data-mv-conversation-header]');
   if (unfolded) return unfolded;
-  if (active === root || active.closest('[data-mv-conversation-before], [data-mv-conversation-after]')) return null;
+  if (el === root || el.closest('[data-mv-conversation-before], [data-mv-conversation-after]')) return null;
 
-  return stops.find((el) => stopKey(el) === OPEN) ?? null;
+  return stops.find((stop) => stopKey(stop) === OPEN) ?? null;
+}
+
+function remember(el: HTMLElement, stops: HTMLElement[], held: boolean): void {
+  const at = stops.indexOf(el);
+
+  memory = { openId: openEmailId(), key: stopKey(el), before: at > 0 ? stopKey(stops[at - 1]) : null, el, held };
+  focusNewer = false;
+}
+
+// A click on a message selects it. The click often replaces the element (a fold, an unfold), so the focus alone does not show it.
+function onClick(e: MouseEvent): void {
+  if (!watched) return;
+
+  const stops = stopsOf(watched);
+  const stop = stopOf(e.target, watched, stops);
+  if (!stop) return;
+
+  remember(stop, stops, false);
+  mark(stop);
 }
 
 // A mark of our own: an outline did not show on the page, and the browser draws no focus ring when the key came from a message body.
@@ -141,12 +161,10 @@ function mark(el: HTMLElement | null): void {
 }
 
 function select(el: HTMLElement, stops: HTMLElement[]): void {
-  const at = stops.indexOf(el);
-
   patchOpenHeader(el);
   el.focus();
   el.scrollIntoView?.({ block: 'nearest' });
-  memory = { openId: openEmailId(), key: stopKey(el), before: at > 0 ? stopKey(stops[at - 1]) : null, el, held: true };
+  remember(el, stops, true);
   mark(el);
 }
 
@@ -167,7 +185,14 @@ function restoreFocus(): void {
 function onFocusIn(e: FocusEvent): void {
   if (memory) memory.held = e.target === memory.el;
 
+  focusNewer = true;
   showStart();
+}
+
+function onFocusAway(): void {
+  focusNewer = true;
+  // After the event: the element that takes the focus is not the active one yet.
+  setTimeout(showStart, 0);
 }
 
 // A new reader element is a newly opened message: nothing is remembered from the one before.
@@ -176,18 +201,26 @@ function watch(root: HTMLElement): void {
 
   memory = null;
   watcher?.disconnect();
+  watched?.removeEventListener('click', onClick, true);
   watched = root;
+  root.addEventListener('click', onClick, true);
   watcher = new MutationObserver(() => { restoreFocus(); showStart(); });
   watcher.observe(root, { childList: true, subtree: true });
   document.removeEventListener('focusin', onFocusIn);
   document.addEventListener('focusin', onFocusIn);
+  // A click into a message body sends no focusin to this page: the element before loses the focus, or only the window does.
+  document.removeEventListener('focusout', onFocusAway);
+  document.addEventListener('focusout', onFocusAway);
+  window.removeEventListener('blur', onFocusAway);
+  window.addEventListener('blur', onFocusAway);
 }
 
-// The stop a step starts from: the focused message, then the remembered stop, then the open message.
+// The stop a step starts from: the focused message when the focus moved last, then the remembered stop, then the open message.
 function currentStop(root: HTMLElement, stops: HTMLElement[]): HTMLElement | null {
-  const focused = focusedStop(root, stops);
-  if (focused) return focused;
   if (memory && memory.openId !== openEmailId()) memory = null;
+
+  const focused = focusNewer || !memory ? stopOf(document.activeElement, root, stops) : null;
+  if (focused) return focused;
 
   const key = memory?.key ?? OPEN;
 
