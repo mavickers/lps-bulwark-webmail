@@ -46,7 +46,7 @@ beforeEach(() => {
 describe('lps plugin api, host half', () => {
   it('maps lps.refreshMail to email:read, and PERM_PER_METHOD has it', () => {
     expect(LPS_PERMS).toEqual({
-      'lps.refreshMail': 'email:read', 'lps.setKeyCondition': 'ui:keyboard', 'lps.stepConversation': 'email:read', 'lps.stepMailList': 'email:read',
+      'lps.closeMessage': 'email:read', 'lps.refreshMail': 'email:read', 'lps.setKeyCondition': 'ui:keyboard', 'lps.stepConversation': 'email:read', 'lps.stepMailList': 'email:read',
     });
     expect(PERM_PER_METHOD['lps.refreshMail']).toBe('email:read');
   });
@@ -146,6 +146,7 @@ describe('lps.setKeyCondition', () => {
 describe('lps.stepMailList', () => {
   const step = vi.fn();
   const open = vi.fn(async () => undefined);
+  const close = vi.fn();
   let unregister: (() => void) | null = null;
 
   beforeEach(() => {
@@ -163,7 +164,7 @@ describe('lps.stepMailList', () => {
   });
 
   it('opens the row the page\'s step returns, in the direction asked', async () => {
-    unregister = registerMailReader(true, step, open);
+    unregister = registerMailReader(true, step, open, close);
 
     await call('lps.stepMailList', 'next');
     await call('lps.stepMailList', 'previous');
@@ -175,7 +176,7 @@ describe('lps.stepMailList', () => {
   // The vendor's step answers the open row itself at an end (lib/list-step.ts), by its key or by another message of it.
   it.each(['here', 'newest', 'older'])('stays at the end of the list, where the step answers %s of the open row', async (id) => {
     step.mockReturnValue({ id });
-    unregister = registerMailReader(true, step, open);
+    unregister = registerMailReader(true, step, open, close);
 
     await call('lps.stepMailList', 'next');
 
@@ -185,7 +186,7 @@ describe('lps.stepMailList', () => {
 
   it('stays when the step answers nothing', async () => {
     step.mockReturnValue(null);
-    unregister = registerMailReader(true, step, open);
+    unregister = registerMailReader(true, step, open, close);
 
     await call('lps.stepMailList', 'next');
 
@@ -194,7 +195,7 @@ describe('lps.stepMailList', () => {
 
   it('does nothing for an open message that has no row in the list', async () => {
     useEmailStore.setState({ selectedEmail: { id: 'from-search' } as never });
-    unregister = registerMailReader(true, step, open);
+    unregister = registerMailReader(true, step, open, close);
 
     await call('lps.stepMailList', 'next');
 
@@ -203,7 +204,7 @@ describe('lps.stepMailList', () => {
 
   it('steps by the message key when the list has no rows', async () => {
     useEmailStore.setState({ listRows: null });
-    unregister = registerMailReader(true, step, open);
+    unregister = registerMailReader(true, step, open, close);
 
     await call('lps.stepMailList', 'next');
     step.mockReturnValue({ id: 'here' });
@@ -213,14 +214,28 @@ describe('lps.stepMailList', () => {
   });
 
   it('does nothing while no message is shown, and after the page is gone', async () => {
-    unregister = registerMailReader(false, step, open);
+    unregister = registerMailReader(false, step, open, close);
     await call('lps.stepMailList', 'next');
     unregister();
-    unregister = registerMailReader(true, step, open);
+    unregister = registerMailReader(true, step, open, close);
     unregister();
     await call('lps.stepMailList', 'next');
 
     expect(step).not.toHaveBeenCalled();
+  });
+
+  it('lps.closeMessage runs what Escape does and answers true, only while a message is shown', async () => {
+    close.mockClear();
+    unregister = registerMailReader(true, step, open, close);
+    await expect(call('lps.closeMessage')).resolves.toBe(true);
+    expect(close).toHaveBeenCalledTimes(1);
+
+    unregister();
+    unregister = registerMailReader(false, step, open, close);
+    await expect(call('lps.closeMessage')).resolves.toBe(false);
+    unregister();
+    await expect(call('lps.closeMessage')).resolves.toBe(false);
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a direction that is not next or previous, and a plugin without email:read', async () => {
@@ -231,8 +246,8 @@ describe('lps.stepMailList', () => {
 
   it('the registration is the key state message-open, and a newer page keeps it when an older one leaves', async () => {
     const j = { pluginId: 'lps-mail-keys', invokeHook: vi.fn(async () => undefined) } as unknown as SandboxInstance;
-    const older = registerMailReader(true, step, open);
-    unregister = registerMailReader(true, step, open);
+    const older = registerMailReader(true, step, open, close);
+    unregister = registerMailReader(true, step, open, close);
     older();
     usePolicyStore.setState({ policy: { ...DEFAULT_POLICY, features: { ...DEFAULT_POLICY.features, pluginSingleKeysEnabled: true } } });
     await call('lps.setKeyCondition', 'listNext', 'message-open');
@@ -282,7 +297,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe('lps.stepConversation', () => {
   let leave: () => void = () => {};
-  const show = (shown: boolean) => { leave = registerMailReader(shown, () => null, () => undefined); };
+  const show = (shown: boolean) => { leave = registerMailReader(shown, () => null, () => undefined, () => undefined); };
 
   beforeEach(() => {
     useEmailStore.setState({ selectedEmail: { id: 'open' } as never });
@@ -428,7 +443,7 @@ describe('lps.stepConversation', () => {
     vi.resetModules();
     const fresh = await import('@/lps/plugin-api');
     reader(before(card('a')) + openHeader);
-    const leaveFresh = fresh.registerMailReader(true, () => null, () => undefined);
+    const leaveFresh = fresh.registerMailReader(true, () => null, () => undefined, () => undefined);
 
     expect(markedStop()).toBeNull();
     leaveFresh();

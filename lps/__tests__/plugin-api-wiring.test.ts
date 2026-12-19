@@ -63,6 +63,8 @@ describe('api.lps in the sandbox', () => {
     expect(last()).toMatchObject({ method: 'lps.stepConversation', args: ['next'] });
     void lps.stepMailList('previous').catch(() => {});
     expect(last()).toMatchObject({ method: 'lps.stepMailList', args: ['previous'] });
+    void lps.closeMessage().catch(() => {});
+    expect(last()).toMatchObject({ method: 'lps.closeMessage', args: [] });
   }, 30_000);
 });
 
@@ -76,10 +78,10 @@ describe('the Mail page registers its refresh', () => {
   });
 
   // Without this line `j`/`k` stay the vendor's with a message open. `!showComposer` keeps them from closing an open reply, `!inlineApp` from opening mail behind an inline app.
-  it('hands over whether a message is shown, its row step and its open function, on each render', () => {
+  it('hands over whether a message is shown, its row step, its open function and what Escape does, on each render', () => {
     const source = readFileSync(path.resolve(__dirname, '../../components/mail/mail-app.tsx'), 'utf8');
 
-    expect(source).toContain('useEffect(() => registerMailReader(mvShell && !!selectedEmail && !cursorOnly && !showComposer && mailShortcutsApply && !inlineApp, stepFrom, (email) => handleEmailSelect(email)));');
+    expect(source).toContain('useEffect(() => registerMailReader(mvShell && !!selectedEmail && !cursorOnly && !showComposer && mailShortcutsApply && !inlineApp, stepFrom, (email) => handleEmailSelect(email), keyboardHandlers.onCloseEmail));');
   });
 
   // The reader's markers that `n`/`p` find their stops by: a vendor rename makes the keys pass a message by, and nothing else reports it.

@@ -8,17 +8,19 @@ const manifest = req(path.join(dir, 'manifest.json'));
 const plugin = req(path.join(dir, 'index.js'));
 
 const refreshMail = vi.fn();
+const closeMessage = vi.fn();
 const setKeyCondition = vi.fn();
 const stepConversation = vi.fn();
 const stepMailList = vi.fn();
 const error = vi.fn();
-const lps = { refreshMail, setKeyCondition, stepConversation, stepMailList };
+const lps = { closeMessage, refreshMail, setKeyCondition, stepConversation, stepMailList };
 const context = (over: Record<string, unknown> = {}) => ({ layerOpen: false, path: '/', selectedEmailIds: [], openEmailId: null, ...over });
 const press = (ctx: unknown) => plugin.shortcuts.refresh.handler(ctx);
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
   refreshMail.mockReset().mockResolvedValue(undefined);
+  closeMessage.mockReset().mockResolvedValue(false);
   setKeyCondition.mockReset().mockResolvedValue(undefined);
   stepConversation.mockReset().mockResolvedValue(undefined);
   stepMailList.mockReset().mockResolvedValue(undefined);
@@ -83,6 +85,16 @@ describe('plugin lps-mail-keys', () => {
     press(context({ layerOpen: true }));
 
     expect(refreshMail).not.toHaveBeenCalled();
+  });
+
+  it('with a message open, u goes back to the list and does not refresh', async () => {
+    closeMessage.mockResolvedValue(true);
+    press(context());
+    await settle();
+
+    expect(closeMessage).toHaveBeenCalledTimes(1);
+    expect(refreshMail).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
   });
 
   it('shows an error notice when the refresh fails', async () => {

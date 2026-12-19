@@ -12,6 +12,7 @@ interface MailReader {
   shown: boolean;
   step: (direction: 1 | -1) => unknown;
   open: (email: never) => unknown;
+  close: () => void;
 }
 
 // What `n`/`p` or a click last selected in the open conversation. `before` is the stop above it, which takes its place when the stop is removed.
@@ -49,6 +50,7 @@ let focusNewer = false;
 
 /** Method → permission of the plugin API group `lps`, joined into PERM_PER_METHOD. */
 export const LPS_PERMS: Readonly<Record<string, Permission | null>> = {
+  'lps.closeMessage': 'email:read',
   'lps.refreshMail': 'email:read',
   'lps.setKeyCondition': 'ui:keyboard',
   'lps.stepConversation': 'email:read',
@@ -69,6 +71,8 @@ export async function dispatchLps(plugin: Pick<InstalledPlugin, 'id'>, method: s
   }
 
   switch (method) {
+    case 'lps.closeMessage':
+      return closeMessage();
     case 'lps.refreshMail':
       return refreshMail(method);
     case 'lps.setKeyCondition':
@@ -271,6 +275,15 @@ function stepConversation(to: Direction): void {
   select(stops[at], stops);
 }
 
+/** `u` with a message open: goes back to the list as Escape does. Answers whether a message was shown. */
+function closeMessage(): boolean {
+  if (!reader?.shown) return false;
+
+  reader.close();
+
+  return true;
+}
+
 /** `j`/`k` with a message open: opens the next or previous row of the mail list. Stays at the ends. */
 async function stepMailList(to: Direction): Promise<void> {
   if (!reader?.shown) return;
@@ -303,11 +316,11 @@ async function refreshMail(method: string): Promise<void> {
 }
 
 /**
- * The Mail page hands over, on each render, whether a message is shown and its row step and open functions.
+ * The Mail page hands over, on each render, whether a message is shown, its row step and open functions, and what Escape does.
  * `shown` is the key state `message-open`. Returns the function that takes them back.
  */
-export function registerMailReader<T>(shown: boolean, step: (direction: 1 | -1) => T | null | undefined, open: (email: T) => unknown): () => void {
-  const mine: MailReader = { shown, step, open: open as (email: never) => unknown };
+export function registerMailReader<T>(shown: boolean, step: (direction: 1 | -1) => T | null | undefined, open: (email: T) => unknown, close: () => void): () => void {
+  const mine: MailReader = { shown, step, open: open as (email: never) => unknown, close };
 
   reader = mine;
   setKeyState('message-open', shown);

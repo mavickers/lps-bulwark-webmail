@@ -1,5 +1,5 @@
 /* global module */
-// Single Mail keys: "u" refreshes the mail list, "n"/"p" step through the open conversation,
+// Single Mail keys: "u" goes back to the list from an open message and refreshes the list otherwise, "n"/"p" step through the open conversation,
 // and "j"/"k" open the next or previous conversation while a message is open.
 
 let api = null;
@@ -38,11 +38,14 @@ module.exports = {
   shortcuts: {
     refresh: {
       keys: 'u',
-      label: 'Refresh the mail list',
+      label: 'Back to the list from an open message; refresh the mail list',
       handler(context) {
         if (!applies(context)) return;
 
-        api.lps.refreshMail().catch(() => api.toast.error('The mail list could not be refreshed'));
+        // As Gmail: with a message open "u" only goes back to the list.
+        api.lps.closeMessage()
+          .then((closed) => (closed ? undefined : api.lps.refreshMail()))
+          .catch(() => api.toast.error('The mail list could not be refreshed'));
       },
     },
     conversationNext: { keys: 'n', label: 'Next message of the open conversation', handler: step('stepConversation', 'next') },
