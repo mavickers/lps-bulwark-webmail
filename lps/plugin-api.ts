@@ -146,7 +146,8 @@ function onClick(e: MouseEvent): void {
   const stop = stopOf(e.target, watched, stops);
   if (!stop) return;
 
-  remember(stop, stops, false);
+  // Enter on the selected stop arrives as a click too: the hold stays, so the focus goes to the element that replaces it.
+  remember(stop, stops, !!memory?.held && memory.el === stop);
   mark(stop);
 }
 
@@ -227,7 +228,13 @@ function currentStop(root: HTMLElement, stops: HTMLElement[]): HTMLElement | nul
   if (memory && memory.openId !== openEmailId()) memory = null;
 
   const focused = focusNewer || !memory ? stopOf(document.activeElement, root, stops) : null;
-  if (focused) return focused;
+
+  // Remembered: a click into a message body sends no click to this page, and the focus can leave it again without an event.
+  if (focused) {
+    remember(focused, stops, !!memory?.held && memory.el === focused);
+
+    return focused;
+  }
 
   const key = memory?.key ?? OPEN;
   const stop = stops.find((el) => stopKey(el) === key);
@@ -357,6 +364,9 @@ function releaseSearchFocus(): void {
     if (!field || !(active instanceof HTMLInputElement) || !field.contains(active)) return;
 
     const text = active.value;
+    // Enter in an empty box runs no search (it leaves one, or does nothing): the cursor of the folder stays.
+    if (!text.trim()) return;
+
     const selectedBefore = openEmailId();
     const mail = () => useEmailStore.getState();
     let phase: 'query' | 'results' | 'settling' | 'done' = 'query';

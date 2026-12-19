@@ -81,7 +81,7 @@ describe('the Mail page registers its refresh', () => {
   it('hands over whether a message is shown, its row step, its open function, what Escape does and how a row gets the cursor, on each render', () => {
     const source = readFileSync(path.resolve(__dirname, '../../components/mail/mail-app.tsx'), 'utf8');
 
-    expect(source).toContain('useEffect(() => registerMailReader(mvShell && !!selectedEmail && !cursorOnly && !showComposer && mailShortcutsApply && !inlineApp, stepFrom, (email) => handleEmailSelect(email), keyboardHandlers.onCloseEmail, mvShell ? (email) => { void handleEmailSelect(email, { cursor: true }); setCursorOnly(true); } : null));');
+    expect(source).toContain('useEffect(() => registerMailReader(mvShell && !!selectedEmail && !cursorOnly && !showComposer && mailShortcutsApply && !inlineApp, stepFrom, (email) => handleEmailSelect(email), keyboardHandlers.onCloseEmail, mvShell && !showComposer ? (email) => { void handleEmailSelect(email, { cursor: true }); setCursorOnly(true); } : null));');
   });
 
   // The reader's markers that `n`/`p` find their stops by: a vendor rename makes the keys pass a message by, and nothing else reports it.

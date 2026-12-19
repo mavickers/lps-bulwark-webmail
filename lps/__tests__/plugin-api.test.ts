@@ -362,7 +362,7 @@ describe('lps.stepConversation', () => {
     expect(focused()).toBe('card:z');
   });
 
-  it('marks only the selected stop, keeps the mark when the window loses the focus, and removes it when the focus goes elsewhere', async () => {
+  it('marks only the selected stop, and keeps the mark while the focus is elsewhere', async () => {
     reader(before(card('a') + card('b')) + openHeader);
 
     await p();
@@ -370,9 +370,6 @@ describe('lps.stepConversation', () => {
     const marked = () => Array.from(document.querySelectorAll('[data-lps-selected]')).map((el) => el.getAttribute('data-email-id'));
     expect(marked()).toEqual(['a']);
     expect(document.getElementById('lps-selected-stop')!.textContent).toContain('box-shadow: inset 3px 0 0 var(--lps-mark)');
-
-    document.activeElement!.dispatchEvent(new FocusEvent('blur'));
-    expect(marked()).toEqual(['a']);
 
     document.getElementById('list')!.focus();
     expect(marked()).toEqual(['a']);
@@ -437,6 +434,25 @@ describe('lps.stepConversation', () => {
     expect(markedStop()).toBe('open-header');
     await p();
     expect(focused()).toBe('card:c');
+  });
+
+  it('remembers the message whose body took the focus, after the focus left it without an event', async () => {
+    const root = reader(before(card('a') + unfolded('b') + card('c')) + openHeader);
+    show(true);
+    const frame = root.querySelector<HTMLElement>('iframe')!;
+    frame.setAttribute('tabindex', '0');
+
+    frame.focus();
+    window.dispatchEvent(new Event('blur'));
+    await tick();
+    expect(document.querySelector('[data-lps-selected]')!.matches('[data-mv-conversation-header]')).toBe(true);
+
+    // The focus goes to the page body with no focus event.
+    frame.removeAttribute('tabindex');
+    frame.blur();
+    document.getElementById('list')!.focus();
+    await p();
+    expect(focused()).toBe('card:a');
   });
 
   it('marks nothing while no plugin has called the group', async () => {
@@ -534,10 +550,13 @@ describe('lps.stepConversation', () => {
 
     await p();
     expect(focused()).toBe('card:b');
+    // Enter on a button arrives as a click, which our click listener also sees.
+    (document.activeElement as HTMLElement).click();
     root.querySelector('[data-email-id="b"]')!.outerHTML = unfolded('b');
     await tick();
     expect(focused()).toBe('header:b');
 
+    (document.activeElement as HTMLElement).click();
     root.querySelector('[data-mv-conversation-expanded]')!.outerHTML = card('b');
     await tick();
     expect(focused()).toBe('card:b');
@@ -548,6 +567,7 @@ describe('lps.stepConversation', () => {
 
     await p();
     await n();
+    (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     root.querySelector('[data-mv-open-header]')!.outerHTML = openFolded('open');
     await tick();
     expect(focused()).toBe('card:open');
@@ -575,6 +595,7 @@ describe('lps.stepConversation', () => {
     await p();
     await p();
     expect(focused()).toBe('more');
+    (document.activeElement as HTMLElement).click();
     root.querySelector('[data-mv-conversation-more]')!.parentElement!.outerHTML = card('b') + card('c');
     await tick();
     expect(focused()).toBe('card:a');
@@ -779,6 +800,20 @@ describe('the search field after Enter', () => {
 
       expect(cursor).not.toHaveBeenCalled();
     });
+  });
+
+  it('does nothing after Enter in an empty box', () => {
+    const cursor = vi.fn();
+    const leave = registerMailReader(false, () => null, () => undefined, () => undefined, cursor);
+    useEmailStore.setState({ emails: [{ id: 'first' }] as never, isLoading: false });
+    type('  ');
+    submit('search');
+    vi.advanceTimersByTime(200);
+
+    expect(document.activeElement).toBe(field());
+    expect(cursor).not.toHaveBeenCalled();
+    leave();
+    useEmailStore.setState({ emails: [] });
   });
 
   it('leaves another form and another focused field alone', () => {
