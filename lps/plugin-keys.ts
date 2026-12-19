@@ -21,6 +21,10 @@ export interface ParsedKey {
 
 export type KeyRefusal = 'unparsed' | 'reserved' | 'not-allowed' | 'taken';
 
+/** The states a key's condition can name. The key is the plugin's only in its state. */
+export const KEY_STATES = ['message-open'] as const;
+export type KeyState = (typeof KEY_STATES)[number];
+
 /** What registration decided for one plugin key; the help popup reads these. */
 export interface PluginKeyRecord {
   pluginId: string;
@@ -29,6 +33,9 @@ export interface PluginKeyRecord {
   label: string;
   single: boolean;
   refused: KeyRefusal | null;
+  /** The state the key is limited to; null for a key that takes its letter in every state. */
+  condition: KeyState | null;
+  combo: ParsedKey | null;
 }
 
 /** What a single key's handler receives as its one argument. Plain data only. */
@@ -47,6 +54,10 @@ interface DeclaredKey {
 
 // By plugin id and shortcut id: a plugin that loads twice records once.
 const records = new Map<string, PluginKeyRecord>();
+// Conditions set in a plugin's `activate`, which runs before its keys register; registration moves each to its record.
+const pendingConditions = new Map<string, { pluginId: string; state: KeyState }>();
+// Whether each state holds now; the page that owns a state sets it.
+const stateNow: Record<KeyState, boolean> = { 'message-open': false };
 
 /** One printable character, with or without Shift, that the vendor does not reserve. */
 export function isSingleKey(combo: ParsedKey | null, reserved: ReadonlySet<string>): boolean {
@@ -67,9 +78,57 @@ export function checkPluginKey(
   const accepted = !!combo && (vendorAllows || single);
   const reason: KeyRefusal = !combo ? 'unparsed' : reserved.has(combo.key) ? 'reserved' : 'not-allowed';
 
-  records.set(`${pluginId}:${sc.id}`, { pluginId, shortcutId: sc.id, keys: sc.keys, label: sc.label, single, refused: accepted ? null : reason });
+  const id = `${pluginId}:${sc.id}`;
+  const condition = pendingConditions.get(id)?.state ?? records.get(id)?.condition ?? null;
+
+  pendingConditions.delete(id);
+  records.set(id, { pluginId, shortcutId: sc.id, keys: sc.keys, label: sc.label, single, refused: accepted ? null : reason, condition, combo });
 
   return accepted;
+}
+
+/** `lps.setKeyCondition`: limits one of the plugin's keys to a state. Throws on a name outside KEY_STATES. */
+export function setKeyCondition(pluginId: string, shortcutId: unknown, state: unknown): void {
+  if (typeof shortcutId !== 'string' || shortcutId === '') throw new Error('lps.setKeyCondition: the key id must be a string');
+  if (!KEY_STATES.includes(state as KeyState)) throw new Error(`lps.setKeyCondition: unknown state "${String(state)}"`);
+
+  const id = `${pluginId}:${shortcutId}`;
+  const record = records.get(id);
+
+  if (record) record.condition = state as KeyState;
+  else pendingConditions.set(id, { pluginId, state: state as KeyState });
+}
+
+/** The page that owns a state reports whether it holds. */
+export function setKeyState(state: KeyState, holds: boolean): void {
+  stateNow[state] = holds;
+}
+
+function sameKey(a: ParsedKey, b: ParsedKey): boolean {
+  return a.key === b.key && a.shift === b.shift && a.alt === b.alt && (a.ctrl || a.meta) === (b.ctrl || b.meta);
+}
+
+// A condition whose key id no registered key has: the plugin renamed the key, which then has no condition.
+function warnUnusedConditions(): void {
+  for (const [id, pending] of pendingConditions) {
+    if (![...records.values()].some((r) => r.pluginId === pending.pluginId)) continue;
+
+    pendingConditions.delete(id);
+    console.warn(`[lps plugin keys] the condition "${pending.state}" names the key "${id}", which is not registered`);
+  }
+}
+
+// By the parsed key, because the key press has no key id. Only one accepted record holds a key.
+function conditionFails(combo: ParsedKey): boolean {
+  if (pendingConditions.size > 0) warnUnusedConditions();
+
+  for (const record of records.values()) {
+    if (record.refused || !record.condition || !record.combo || !sameKey(record.combo, combo)) continue;
+
+    return !stateNow[record.condition];
+  }
+
+  return false;
 }
 
 /** Registration: another plugin registered this key first. */
@@ -80,6 +139,7 @@ export function markPluginKeyTaken(pluginId: string, shortcutId: string): void {
 
 /** Unload: drops what the plugin's registration recorded. */
 export function forgetPluginKeys(pluginId: string): void {
+  // The conditions go with the records. A pending one stays: it belongs to a load that has not registered yet.
   for (const [id, record] of records) if (record.pluginId === pluginId) records.delete(id);
 }
 
@@ -91,9 +151,11 @@ export function areSingleKeysOn(): boolean {
   return useSettingsStore.getState().singleKeyShortcuts !== false;
 }
 
-/** Key press: whether to pass over this binding. A single key is passed over while switched off. */
+/** Key press: whether to pass over this binding. A single key is passed over while switched off, a key with a condition outside its state. */
 export function skipsPluginKey(combo: ParsedKey, reserved: ReadonlySet<string>): boolean {
-  return isSingleKey(combo, reserved) && !areSingleKeysOn();
+  if (isSingleKey(combo, reserved) && !areSingleKeysOn()) return true;
+
+  return conditionFails(combo);
 }
 
 /** Key press: a held single key. The plugin still takes the key from the app, and its handler is not called again. */

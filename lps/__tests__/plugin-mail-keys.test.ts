@@ -8,23 +8,63 @@ const manifest = req(path.join(dir, 'manifest.json'));
 const plugin = req(path.join(dir, 'index.js'));
 
 const refreshMail = vi.fn();
+const closeMessage = vi.fn();
+const setKeyCondition = vi.fn();
+const stepConversation = vi.fn();
+const stepMailList = vi.fn();
 const error = vi.fn();
+const lps = { closeMessage, refreshMail, setKeyCondition, stepConversation, stepMailList };
 const context = (over: Record<string, unknown> = {}) => ({ layerOpen: false, path: '/', selectedEmailIds: [], openEmailId: null, ...over });
 const press = (ctx: unknown) => plugin.shortcuts.refresh.handler(ctx);
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
   refreshMail.mockReset().mockResolvedValue(undefined);
+  closeMessage.mockReset().mockResolvedValue(false);
+  setKeyCondition.mockReset().mockResolvedValue(undefined);
+  stepConversation.mockReset().mockResolvedValue(undefined);
+  stepMailList.mockReset().mockResolvedValue(undefined);
   error.mockReset();
-  plugin.activate({ lps: { refreshMail }, toast: { error } });
+  plugin.activate({ lps, toast: { error } });
 });
 
 describe('plugin lps-mail-keys', () => {
   it('declares its id, permissions and key', () => {
     expect(manifest.id).toBe('lps-mail-keys');
     expect(manifest.permissions).toEqual(['ui:keyboard', 'email:read']);
-    expect(Object.keys(plugin.shortcuts)).toEqual(['refresh']);
-    expect(plugin.shortcuts.refresh.keys).toBe('u');
+    expect(Object.fromEntries(Object.entries(plugin.shortcuts).map(([id, sc]) => [id, (sc as { keys: string }).keys]))).toEqual({
+      refresh: 'u', conversationNext: 'n', conversationPrevious: 'p', listNext: 'j', listPrevious: 'k',
+    });
+  });
+
+  it('limits j and k, and no other key, to the state message-open', () => {
+    expect(setKeyCondition.mock.calls).toEqual([['listNext', 'message-open'], ['listPrevious', 'message-open']]);
+    for (const [keyId] of setKeyCondition.mock.calls) expect(plugin.shortcuts[keyId]).toBeDefined();
+  });
+
+  it('does not start when the host refuses a condition', async () => {
+    setKeyCondition.mockRejectedValue(new Error('unknown state'));
+
+    await expect(plugin.activate({ lps, toast: { error } })).rejects.toThrow('unknown state');
+  });
+
+  it.each([
+    ['conversationNext', stepConversation, 'next'],
+    ['conversationPrevious', stepConversation, 'previous'],
+    ['listNext', stepMailList, 'next'],
+    ['listPrevious', stepMailList, 'previous'],
+  ] as const)('%s makes its call on Mail only, and not under a layer', async (id, call, direction) => {
+    plugin.shortcuts[id].handler(context({ path: '/calendar' }));
+    plugin.shortcuts[id].handler(context({ layerOpen: true }));
+    plugin.shortcuts[id].handler(undefined);
+    expect(call).not.toHaveBeenCalled();
+
+    call.mockRejectedValueOnce(new Error('no session'));
+    plugin.shortcuts[id].handler(context());
+    await settle();
+
+    expect(call.mock.calls).toEqual([[direction]]);
+    expect(error).not.toHaveBeenCalled();
   });
 
   it.each(['/', '/mail', '/mail/folder/inbox', '/en', '/en/', '/en/mail', '/zh-TW/mail/message/x'])('refreshes on %s', async (p) => {
@@ -45,6 +85,16 @@ describe('plugin lps-mail-keys', () => {
     press(context({ layerOpen: true }));
 
     expect(refreshMail).not.toHaveBeenCalled();
+  });
+
+  it('with a message open, u goes back to the list and does not refresh', async () => {
+    closeMessage.mockResolvedValue(true);
+    press(context());
+    await settle();
+
+    expect(closeMessage).toHaveBeenCalledTimes(1);
+    expect(refreshMail).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
   });
 
   it('shows an error notice when the refresh fails', async () => {

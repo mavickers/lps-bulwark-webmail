@@ -7,7 +7,7 @@ import { useSettingsStore } from '@/stores/settings-store';
 import { useEmailStore } from '@/stores/email-store';
 import { usePluginStore } from '@/stores/plugin-store';
 import type { InstalledPlugin } from '@/lib/plugin-types';
-import { pluginKeyRecords } from '@/lps/plugin-keys';
+import { pluginKeyRecords, setKeyCondition, setKeyState } from '@/lps/plugin-keys';
 
 function instance(pluginId: string) {
   return { pluginId, invokeHook: vi.fn(async () => undefined) } as unknown as SandboxInstance & { invokeHook: ReturnType<typeof vi.fn> };
@@ -39,6 +39,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   while (disposers.length) disposers.pop()!();
+  setKeyState('message-open', false);
   document.body.innerHTML = '';
 });
 
@@ -269,5 +270,104 @@ describe('single keys for plugins', () => {
     expect(record('first', 'a')).toMatchObject({ single: true, refused: null });
     expect(record('second', 'b')?.refused).toBe('taken');
     expect(pluginKeyRecords().filter((r) => r.pluginId === 'second')).toHaveLength(1);
+  });
+});
+
+describe('a condition on a plugin key', () => {
+  it('leaves the key to the app outside its state and takes it inside', () => {
+    const plugin = instance('cond');
+    setKeyCondition('cond', 'down', 'message-open');
+    disposers.push(registerShortcuts(plugin, [{ id: 'down', keys: 'j', label: 'Down' }]));
+
+    const outside = press('j');
+
+    expect(plugin.invokeHook).not.toHaveBeenCalled();
+    expect(outside.defaultPrevented).toBe(false);
+    expect(record('cond', 'down')?.condition).toBe('message-open');
+
+    setKeyState('message-open', true);
+    const inside = press('j');
+
+    expect(plugin.invokeHook).toHaveBeenCalledTimes(1);
+    expect(inside.defaultPrevented).toBe(true);
+  });
+
+  it('does not touch a key of the same plugin without a condition', () => {
+    const plugin = instance('cond');
+    setKeyCondition('cond', 'down', 'message-open');
+    disposers.push(registerShortcuts(plugin, [{ id: 'down', keys: 'j', label: 'Down' }, { id: 'free', keys: 'n', label: 'Free' }]));
+
+    expect(press('n').defaultPrevented).toBe(true);
+    expect(plugin.invokeHook).toHaveBeenCalledWith('shortcut:free', expect.anything());
+    expect(record('cond', 'free')?.condition).toBeNull();
+  });
+
+  it('refuses an unknown state and a key id that is not a string', () => {
+    expect(() => setKeyCondition('cond', 'down', 'message-closed')).toThrow('unknown state "message-closed"');
+    expect(() => setKeyCondition('cond', 'down', undefined)).toThrow('unknown state');
+    expect(() => setKeyCondition('cond', 7, 'message-open')).toThrow('the key id must be a string');
+    expect(() => setKeyCondition('cond', '', 'message-open')).toThrow('the key id must be a string');
+  });
+
+  it('ignores the condition of a refused key: the plugin that holds the key keeps it in every state', () => {
+    const first = instance('first');
+    const second = instance('second');
+    setKeyCondition('second', 'b', 'message-open');
+    disposers.push(registerShortcuts(first, [{ id: 'a', keys: 'j', label: 'A' }]));
+    disposers.push(registerShortcuts(second, [{ id: 'b', keys: 'j', label: 'B' }]));
+
+    expect(press('j').defaultPrevented).toBe(true);
+    expect(first.invokeHook).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the condition when the plugin unloads', () => {
+    setKeyCondition('cond', 'down', 'message-open');
+    registerShortcuts(instance('cond'), [{ id: 'down', keys: 'j', label: 'Down' }])();
+    const again = instance('cond');
+    disposers.push(registerShortcuts(again, [{ id: 'down', keys: 'j', label: 'Down' }]));
+
+    expect(record('cond', 'down')?.condition).toBeNull();
+    expect(press('j').defaultPrevented).toBe(true);
+  });
+
+  it('keeps a condition set before the old load is disposed', () => {
+    const dispose = registerShortcuts(instance('cond'), [{ id: 'down', keys: 'j', label: 'Down' }]);
+    setKeyCondition('cond', 'other', 'message-open');
+    dispose();
+    disposers.push(registerShortcuts(instance('cond'), [{ id: 'other', keys: 'j', label: 'Down' }]));
+
+    expect(record('cond', 'other')?.condition).toBe('message-open');
+    expect(press('j').defaultPrevented).toBe(false);
+  });
+
+  it('sets the condition on a key that is already registered', () => {
+    const plugin = instance('cond');
+    disposers.push(registerShortcuts(plugin, [{ id: 'down', keys: 'j', label: 'Down' }]));
+    setKeyCondition('cond', 'down', 'message-open');
+
+    expect(press('j').defaultPrevented).toBe(false);
+  });
+
+  it('warns once about a condition whose key id the plugin did not register', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setKeyCondition('cond', 'renamed', 'message-open');
+    disposers.push(registerShortcuts(instance('cond'), [{ id: 'down', keys: 'j', label: 'Down' }]));
+
+    press('j');
+    press('j');
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('cond:renamed');
+    warn.mockRestore();
+  });
+
+  it('passes over a single key with a condition while single keys are off', () => {
+    const plugin = instance('cond');
+    setKeyCondition('cond', 'down', 'message-open');
+    disposers.push(registerShortcuts(plugin, [{ id: 'down', keys: 'j', label: 'Down' }]));
+    setKeyState('message-open', true);
+    setSwitch(false);
+
+    expect(press('j').defaultPrevented).toBe(false);
   });
 });

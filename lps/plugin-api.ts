@@ -1,24 +1,317 @@
-import type { Permission } from '@/lib/plugin-types';
+import type { Email } from '@/lib/jmap/types';
+import type { InstalledPlugin, Permission } from '@/lib/plugin-types';
 import { refreshMailView } from '@/lib/manual-mail-refresh';
 import { sessionClient } from '@/lib/plugin-sandbox/host-api-input';
+import { emailKeyFor } from '@/lib/thread-utils';
 import { useEmailStore } from '@/stores/email-store';
+import { setKeyCondition, setKeyState } from './plugin-keys';
+
+type Direction = 'next' | 'previous';
+
+interface MailReader {
+  shown: boolean;
+  step: (direction: 1 | -1) => unknown;
+  open: (email: never) => unknown;
+  close: () => void;
+  cursor: ((email: never) => void) | null;
+}
+
+// What `n`/`p` or a click last selected in the open conversation. `before` is the stop above it, which takes its place when the stop is removed.
+interface StopMemory {
+  openId: string | null;
+  key: string;
+  before: string | null;
+  el: HTMLElement;
+  held: boolean;
+}
+
+// The places `n`/`p` stop at in an open conversation: a folded message, the header of an unfolded one, the count button.
+const STOPS = 'button[data-mv-conversation-card], [data-mv-conversation-header], button[data-mv-conversation-more], [data-mv-open-header]';
+const OPEN = 'open';
+const MORE = 'more';
+const SELECTED = 'data-lps-selected';
+// A stripe on the left edge of the selected message. The count button is filled, with the stripe at the row's edge (24px and its border away).
+const MARK_RULES = `
+[${SELECTED}] { --lps-mark: #1a73e8; --lps-mark-text: #fff; box-shadow: inset 3px 0 0 var(--lps-mark) !important; }
+.dark [${SELECTED}] { --lps-mark: #8ab4f8; --lps-mark-text: #202124; }
+[${SELECTED}][data-mv-conversation-more] { box-shadow: none !important; background: var(--lps-mark) !important; border-color: var(--lps-mark) !important; color: var(--lps-mark-text) !important; }
+[${SELECTED}][data-mv-conversation-more]::before { content: ''; position: absolute; inset-block: 0; inset-inline-start: -25px; width: 3px; background: var(--lps-mark); }
+`;
 
 // The Mail page's own refresh while the page is mounted; it shows the toolbar's busy state.
 let pageRefresh: (() => Promise<void>) | null = null;
+let reader: MailReader | null = null;
+let memory: StopMemory | null = null;
+let watched: HTMLElement | null = null;
+let watcher: MutationObserver | null = null;
+// Set by the first call of a plugin: without a plugin that uses this group, nothing on the page is marked.
+let inUse = false;
+// Whether the focus moved after the last step or click: the newer of the two says where the next step starts.
+let focusNewer = false;
 
 /** Method → permission of the plugin API group `lps`, joined into PERM_PER_METHOD. */
 export const LPS_PERMS: Readonly<Record<string, Permission | null>> = {
+  'lps.closeMessage': 'email:read',
   'lps.refreshMail': 'email:read',
+  'lps.setKeyCondition': 'ui:keyboard',
+  'lps.stepConversation': 'email:read',
+  'lps.stepMailList': 'email:read',
 };
 
+function direction(method: string, value: unknown): Direction {
+  if (value !== 'next' && value !== 'previous') throw new Error(`${method}: the direction must be "next" or "previous"`);
+
+  return value;
+}
+
 /** Runs a method of the group; the host has checked the permission before. */
-export async function dispatchLps(method: string, _args: unknown[]): Promise<unknown> {
+export async function dispatchLps(plugin: Pick<InstalledPlugin, 'id'>, method: string, args: unknown[]): Promise<unknown> {
+  if (!inUse) {
+    inUse = true;
+    showStart();
+  }
+
   switch (method) {
+    case 'lps.closeMessage':
+      return closeMessage();
     case 'lps.refreshMail':
       return refreshMail(method);
+    case 'lps.setKeyCondition':
+      return setKeyCondition(plugin.id, args[0], args[1]);
+    case 'lps.stepConversation':
+      return stepConversation(direction(method, args[0]));
+    case 'lps.stepMailList':
+      return stepMailList(direction(method, args[0]));
     default:
       throw new Error(`Unknown API method "${method}"`);
   }
+}
+
+function openEmailId(): string | null {
+  return useEmailStore.getState().selectedEmail?.id ?? null;
+}
+
+// Without this, Enter on the unfolded open message does nothing: the vendor's header takes no focus and no key.
+function patchOpenHeader(el: HTMLElement): void {
+  if (!el.matches('[data-mv-open-header]') || el.dataset.lpsStop !== undefined) return;
+
+  el.dataset.lpsStop = '';
+  el.tabIndex = 0;
+  el.setAttribute('role', 'button');
+  el.addEventListener('keydown', (e) => {
+    if (e.target !== el || e.key !== 'Enter') return;
+
+    e.preventDefault();
+    el.click();
+  });
+}
+
+function stopKey(el: HTMLElement): string {
+  if (el.matches('[data-mv-conversation-more]')) return MORE;
+  if (el.matches('[data-mv-open-header]') || el.closest('[data-mv-open-folded]')) return OPEN;
+
+  return `id:${el.closest('[data-email-id]')?.getAttribute('data-email-id') ?? ''}`;
+}
+
+function stopsOf(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(STOPS)).filter((el) => !el.closest('[hidden], [inert], [aria-hidden="true"]'));
+}
+
+// The stop of the message that holds an element: the stop itself, an unfolded message's body, or the open message.
+function stopOf(el: unknown, root: HTMLElement, stops: HTMLElement[]): HTMLElement | null {
+  if (!(el instanceof HTMLElement) || !root.contains(el)) return null;
+
+  const own = el.closest<HTMLElement>(STOPS);
+  if (own && stops.includes(own)) return own;
+
+  const unfolded = el.closest('[data-mv-conversation-expanded]')?.querySelector<HTMLElement>('[data-mv-conversation-header]');
+  if (unfolded) return unfolded;
+  if (el === root || el.closest('[data-mv-conversation-before], [data-mv-conversation-after]')) return null;
+
+  return stops.find((stop) => stopKey(stop) === OPEN) ?? null;
+}
+
+function remember(el: HTMLElement, stops: HTMLElement[], held: boolean): void {
+  const at = stops.indexOf(el);
+
+  memory = { openId: openEmailId(), key: stopKey(el), before: at > 0 ? stopKey(stops[at - 1]) : null, el, held };
+  focusNewer = false;
+}
+
+// A click on a message selects it. The click often replaces the element (a fold, an unfold), so the focus alone does not show it.
+function onClick(e: MouseEvent): void {
+  if (!watched) return;
+
+  const stops = stopsOf(watched);
+  const stop = stopOf(e.target, watched, stops);
+  if (!stop) return;
+
+  // Enter on the selected stop arrives as a click too: the hold stays, so the focus goes to the element that replaces it.
+  remember(stop, stops, !!memory?.held && memory.el === stop);
+  mark(stop);
+}
+
+// A mark of our own: an outline did not show on the page, and the browser draws no focus ring when the key came from a message body.
+// A rule and an attribute, not an inline style on blur: the window losing the focus also blurs the element.
+function mark(el: HTMLElement | null): void {
+  if (el && !document.getElementById('lps-selected-stop')) {
+    const style = document.createElement('style');
+
+    style.id = 'lps-selected-stop';
+    style.textContent = MARK_RULES;
+    document.head.appendChild(style);
+  }
+
+  for (const old of Array.from(document.querySelectorAll(`[${SELECTED}]`))) if (old !== el) old.removeAttribute(SELECTED);
+  el?.setAttribute(SELECTED, '');
+}
+
+function select(el: HTMLElement, stops: HTMLElement[]): void {
+  patchOpenHeader(el);
+  el.focus();
+  el.scrollIntoView?.({ block: 'nearest' });
+  remember(el, stops, true);
+  mark(el);
+}
+
+// A fold or an unfold replaces the focused element; the focus goes back to the same message's new element.
+function restoreFocus(): void {
+  if (!memory || !memory.held || memory.el.isConnected || !watched) return;
+  if (memory.openId !== openEmailId()) { memory = null; return; }
+
+  const stops = stopsOf(watched);
+  const again = stops.find((el) => stopKey(el) === memory!.key);
+
+  // The count button is gone for good: the message above it is selected, and the next `n` goes to the first message it showed.
+  const next = again ?? stops.find((el) => stopKey(el) === memory!.before);
+
+  if (next) select(next, stops);
+  else memory = null;
+}
+
+// The focus moved: the selection is held only while its own element has the focus, and the mark follows the place the next step starts from.
+function onFocusIn(e: FocusEvent): void {
+  if (memory) memory.held = e.target === memory.el;
+
+  focusNewer = true;
+  showStart();
+}
+
+function onFocusAway(): void {
+  focusNewer = true;
+  // After the event: the element that takes the focus is not the active one yet.
+  setTimeout(showStart, 0);
+}
+
+// A new reader element is a newly opened message: nothing is remembered from the one before.
+function watch(root: HTMLElement): void {
+  if (watched === root) return;
+
+  memory = null;
+  watcher?.disconnect();
+  watched?.removeEventListener('click', onClick, true);
+  watched = root;
+  root.addEventListener('click', onClick, true);
+  watcher = new MutationObserver(() => { restoreFocus(); showStart(); });
+  watcher.observe(root, { childList: true, subtree: true });
+  document.removeEventListener('focusin', onFocusIn);
+  document.addEventListener('focusin', onFocusIn);
+  // A click into a message body sends no focusin to this page: the element before loses the focus, or only the window does.
+  document.removeEventListener('focusout', onFocusAway);
+  document.addEventListener('focusout', onFocusAway);
+  window.removeEventListener('blur', onFocusAway);
+  window.addEventListener('blur', onFocusAway);
+}
+
+// The stop a step starts from: the focused message when the focus moved last, then the remembered stop, then the open message.
+function currentStop(root: HTMLElement, stops: HTMLElement[]): HTMLElement | null {
+  if (memory && memory.openId !== openEmailId()) memory = null;
+
+  const focused = focusNewer || !memory ? stopOf(document.activeElement, root, stops) : null;
+
+  // Remembered: a click into a message body sends no click to this page, and the focus can leave it again without an event.
+  if (focused) {
+    remember(focused, stops, !!memory?.held && memory.el === focused);
+
+    return focused;
+  }
+
+  const key = memory?.key ?? OPEN;
+  const stop = stops.find((el) => stopKey(el) === key);
+  if (stop || !memory) return stop ?? null;
+
+  // The remembered stop was removed (the count button after a click): the stop that was above it takes its place.
+  const above = stops.find((el) => stopKey(el) === memory!.before);
+
+  if (above) remember(above, stops, false);
+  else memory = null;
+
+  return above ?? null;
+}
+
+// Marks the stop the next `n` or `p` starts from, so the open message is marked as soon as its conversation shows.
+function showStart(): void {
+  if (!inUse || typeof document === 'undefined') return;
+
+  const root = reader?.shown ? document.querySelector<HTMLElement>('[data-reader-scroll]') : null;
+  if (!root) { mark(null); return; }
+
+  watch(root);
+  mark(currentStop(root, stopsOf(root)));
+}
+
+function startIndex(root: HTMLElement, stops: HTMLElement[], forward: boolean): number | null {
+  const from = currentStop(root, stops);
+
+  return from ? stops.indexOf(from) + (forward ? 1 : -1) : null;
+}
+
+/** `n`/`p`: moves the keyboard focus to the next or previous stop of the open conversation. Opens nothing; stays at the ends. */
+function stepConversation(to: Direction): void {
+  // As the vendor's Mail keys: none while a composer is open or no message is shown.
+  if (!reader?.shown) return;
+
+  const root = document.querySelector<HTMLElement>('[data-reader-scroll]');
+  if (!root) return;
+
+  watch(root);
+
+  const stops = stopsOf(root);
+  const at = startIndex(root, stops, to === 'next');
+  if (at === null || at < 0 || at >= stops.length) return;
+
+  select(stops[at], stops);
+}
+
+/** `u` with a message open: goes back to the list as Escape does. Answers whether a message was shown. */
+function closeMessage(): boolean {
+  if (!reader?.shown) return false;
+
+  reader.close();
+
+  return true;
+}
+
+/** `j`/`k` with a message open: opens the next or previous row of the mail list. Stays at the ends. */
+async function stepMailList(to: Direction): Promise<void> {
+  if (!reader?.shown) return;
+
+  const { selectedEmail, listRows } = useEmailStore.getState();
+  if (!selectedEmail) return;
+
+  const openKey = emailKeyFor(selectedEmail);
+  const row = listRows?.find((r) => r.key === openKey || r.members.includes(openKey));
+  // The vendor's step answers the first or last row for a message that has no row; the keys do nothing there.
+  if (listRows && listRows.length > 0 && !row) return;
+
+  const email = reader.step(to === 'next' ? 1 : -1) as Email | null | undefined;
+  if (!email) return;
+
+  // At an end the vendor's step answers the open row itself; opening it would load the message again.
+  const key = emailKeyFor(email);
+  if (key === openKey || row?.key === key || row?.members.includes(key)) return;
+
+  await reader.open(email as never);
 }
 
 // The store keeps its failures in `error` and does not clear it on success; only a changed value is new.
@@ -28,6 +321,93 @@ async function refreshMail(method: string): Promise<void> {
   await (pageRefresh ? pageRefresh() : refreshMailView(client));
   const after = useEmailStore.getState().error;
   if (after && after !== before) throw new Error(after);
+}
+
+/**
+ * The Mail page hands over, on each render, whether a message is shown, its row step and open functions, what Escape does,
+ * and how a row gets the list cursor (null outside the layout that has one).
+ * `shown` is the key state `message-open`. Returns the function that takes them back.
+ */
+export function registerMailReader<T>(shown: boolean, step: (direction: 1 | -1) => T | null | undefined, open: (email: T) => unknown, close: () => void, cursor: ((email: T) => void) | null = null): () => void {
+  const mine: MailReader = { shown, step, open: open as (email: never) => unknown, close, cursor: cursor as MailReader['cursor'] };
+
+  releaseSearchFocus();
+
+  reader = mine;
+  setKeyState('message-open', shown);
+  // The message was closed: the next `n` or `p` starts from the open message again.
+  if (!shown) memory = null;
+  showStart();
+
+  return () => {
+    if (reader !== mine) return;
+
+    reader = null;
+    setKeyState('message-open', false);
+  };
+}
+
+// Not part of the plugin API: two fixes of the page after Enter runs a search, installed with the Mail page's first hand-over.
+// The search field gives up the focus, so the single keys work in the results, and the first result gets the cursor,
+// so `j`/`k` do not start from a message that was open before. The vendor's form (components/search/search-box.tsx)
+// keeps the focus; its field carries `data-search-input`.
+// Trap: the field's blur handler hands a text that differs from the search in force to `setSearchQuery`, which
+// cancels the running search. So the blur waits until the store holds the typed text and the page has drawn it.
+let searchFocusReleased = false;
+function releaseSearchFocus(): void {
+  if (searchFocusReleased || typeof document === 'undefined') return;
+
+  searchFocusReleased = true;
+  document.addEventListener('submit', (e) => {
+    const field = e.target instanceof Element ? e.target.querySelector('[data-search-input]') : null;
+    const active = document.activeElement;
+    if (!field || !(active instanceof HTMLInputElement) || !field.contains(active)) return;
+
+    const text = active.value;
+    // Enter in an empty box runs no search (it leaves one, or does nothing): the cursor of the folder stays.
+    if (!text.trim()) return;
+
+    const selectedBefore = openEmailId();
+    const mail = () => useEmailStore.getState();
+    let phase: 'query' | 'results' | 'settling' | 'done' = 'query';
+    const finish = () => {
+      phase = 'done';
+      unsubscribe();
+    };
+    const check = () => {
+      if (phase === 'query' && mail().searchQuery === text && active.value === text) {
+        phase = 'results';
+        setTimeout(() => { if (document.activeElement === active && mail().searchQuery === active.value) active.blur(); }, 50);
+      }
+      if (phase !== 'results' || mail().isLoading) return;
+
+      // The list draws its rows after the results arrive; a search with filters starts loading a moment after the text is set.
+      phase = 'settling';
+      setTimeout(() => {
+        if (phase !== 'settling') return;
+        if (mail().isLoading) { phase = 'results'; return; }
+
+        finish();
+        cursorOnFirstRow(text, selectedBefore);
+      }, 50);
+    };
+    const unsubscribe = useEmailStore.subscribe(check);
+
+    // A search that never takes the typed text (a trimmed one, a failed one) leaves the focus and the cursor where they are.
+    setTimeout(finish, 10_000);
+    check();
+  });
+}
+
+// Not when the user moved the cursor or opened a message while the results loaded.
+function cursorOnFirstRow(text: string, selectedBefore: string | null): void {
+  const { searchQuery, emails, listRows } = useEmailStore.getState();
+  if (!reader?.cursor || reader.shown || searchQuery !== text || openEmailId() !== selectedBefore) return;
+
+  const byKey = new Map(emails.map((email) => [emailKeyFor(email), email] as const));
+  const first = listRows?.map((row) => byKey.get(row.key)).find(Boolean) ?? emails[0];
+
+  if (first) reader.cursor(first as never);
 }
 
 /** The Mail page hands over its refresh; returns the function that takes it back. */
