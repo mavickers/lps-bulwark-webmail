@@ -359,12 +359,58 @@ describe('lps.stepConversation', () => {
     document.activeElement!.dispatchEvent(new FocusEvent('blur'));
     expect(marked()).toEqual(['a']);
 
-    const stop = document.activeElement as HTMLElement;
     document.getElementById('list')!.focus();
-    expect(marked()).toEqual([]);
-
-    stop.focus();
     expect(marked()).toEqual(['a']);
+  });
+
+  const markedStop = () => {
+    const el = document.querySelector<HTMLElement>('[data-lps-selected]');
+
+    return el ? (el.matches('[data-mv-open-header]') ? 'open-header' : el.getAttribute('data-email-id')) : null;
+  };
+
+  it('marks the open message when its conversation shows, without moving the focus', () => {
+    reader(before(card('a')) + openHeader);
+    show(true);
+
+    expect(markedStop()).toBe('open-header');
+    expect(focused()).toBe('body');
+    expect(document.querySelector('[data-mv-open-header]')!.hasAttribute('role')).toBe(false);
+  });
+
+  it('marks the open message again after its fold replaced the element, and when the conversation is drawn late', async () => {
+    const root = reader('<div data-mv-conversation-pending=""></div>');
+    show(true);
+    expect(markedStop()).toBeNull();
+
+    root.innerHTML = before(card('a')) + openHeader;
+    await tick();
+    expect(markedStop()).toBe('open-header');
+
+    root.querySelector('[data-mv-open-header]')!.outerHTML = openFolded('open');
+    await tick();
+    expect(markedStop()).toBe('open');
+  });
+
+  it('moves the mark to the message the user clicked into, and removes it when the message is closed', async () => {
+    const root = reader(before(card('a') + unfolded('b')) + openHeader);
+    show(true);
+
+    root.querySelector<HTMLElement>('[data-mv-conversation-expanded]')!.focus();
+    expect(document.querySelector('[data-lps-selected]')!.matches('[data-mv-conversation-header]')).toBe(true);
+
+    show(false);
+    expect(markedStop()).toBeNull();
+  });
+
+  it('marks nothing while no plugin has called the group', async () => {
+    vi.resetModules();
+    const fresh = await import('@/lps/plugin-api');
+    reader(before(card('a')) + openHeader);
+    const leaveFresh = fresh.registerMailReader(true, () => null, () => undefined);
+
+    expect(markedStop()).toBeNull();
+    leaveFresh();
   });
 
   it('makes the unfolded open message a stop that Enter folds through the header\'s own click', async () => {

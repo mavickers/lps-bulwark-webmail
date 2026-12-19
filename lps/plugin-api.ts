@@ -42,6 +42,8 @@ let reader: MailReader | null = null;
 let memory: StopMemory | null = null;
 let watched: HTMLElement | null = null;
 let watcher: MutationObserver | null = null;
+// Set by the first call of a plugin: without a plugin that uses this group, nothing on the page is marked.
+let inUse = false;
 
 /** Method → permission of the plugin API group `lps`, joined into PERM_PER_METHOD. */
 export const LPS_PERMS: Readonly<Record<string, Permission | null>> = {
@@ -59,6 +61,11 @@ function direction(method: string, value: unknown): Direction {
 
 /** Runs a method of the group; the host has checked the permission before. */
 export async function dispatchLps(plugin: Pick<InstalledPlugin, 'id'>, method: string, args: unknown[]): Promise<unknown> {
+  if (!inUse) {
+    inUse = true;
+    showStart();
+  }
+
   switch (method) {
     case 'lps.refreshMail':
       return refreshMail(method);
@@ -121,7 +128,7 @@ function focusedStop(root: HTMLElement, stops: HTMLElement[]): HTMLElement | nul
 // A mark of our own: an outline did not show on the page, and the browser draws no focus ring when the key came from a message body.
 // A rule and an attribute, not an inline style on blur: the window losing the focus also blurs the element.
 function mark(el: HTMLElement | null): void {
-  if (!document.getElementById('lps-selected-stop')) {
+  if (el && !document.getElementById('lps-selected-stop')) {
     const style = document.createElement('style');
 
     style.id = 'lps-selected-stop';
@@ -140,7 +147,6 @@ function select(el: HTMLElement, stops: HTMLElement[]): void {
   el.focus();
   el.scrollIntoView?.({ block: 'nearest' });
   memory = { openId: openEmailId(), key: stopKey(el), before: at > 0 ? stopKey(stops[at - 1]) : null, el, held: true };
-  // After the focus: the focus event of the step itself clears the mark of the stop before.
   mark(el);
 }
 
@@ -157,13 +163,11 @@ function restoreFocus(): void {
   else memory.held = false;
 }
 
-// The focus went to another element: the selection is no longer shown and no longer held, until the focus comes back.
+// The focus moved: the selection is held only while its own element has the focus, and the mark follows the place the next step starts from.
 function onFocusIn(e: FocusEvent): void {
-  if (!memory) return;
+  if (memory) memory.held = e.target === memory.el;
 
-  // The focus came back to the selected stop (after a menu, or a moment in another element).
-  memory.held = e.target === memory.el;
-  mark(memory.held ? memory.el : null);
+  showStart();
 }
 
 // A new reader element is a newly opened message: nothing is remembered from the one before.
@@ -173,21 +177,37 @@ function watch(root: HTMLElement): void {
   memory = null;
   watcher?.disconnect();
   watched = root;
-  watcher = new MutationObserver(restoreFocus);
+  watcher = new MutationObserver(() => { restoreFocus(); showStart(); });
   watcher.observe(root, { childList: true, subtree: true });
   document.removeEventListener('focusin', onFocusIn);
   document.addEventListener('focusin', onFocusIn);
 }
 
-// Where a step starts: the focused message, then the remembered stop, then the open message.
-function startIndex(root: HTMLElement, stops: HTMLElement[], forward: boolean): number | null {
+// The stop a step starts from: the focused message, then the remembered stop, then the open message.
+function currentStop(root: HTMLElement, stops: HTMLElement[]): HTMLElement | null {
   const focused = focusedStop(root, stops);
-  if (focused) return stops.indexOf(focused) + (forward ? 1 : -1);
+  if (focused) return focused;
   if (memory && memory.openId !== openEmailId()) memory = null;
 
   const key = memory?.key ?? OPEN;
-  const at = stops.findIndex((el) => stopKey(el) === key);
-  if (at >= 0) return at + (forward ? 1 : -1);
+
+  return stops.find((el) => stopKey(el) === key) ?? null;
+}
+
+// Marks the stop the next `n` or `p` starts from, so the open message is marked as soon as its conversation shows.
+function showStart(): void {
+  if (!inUse || typeof document === 'undefined') return;
+
+  const root = reader?.shown ? document.querySelector<HTMLElement>('[data-reader-scroll]') : null;
+  if (!root) { mark(null); return; }
+
+  watch(root);
+  mark(currentStop(root, stopsOf(root)));
+}
+
+function startIndex(root: HTMLElement, stops: HTMLElement[], forward: boolean): number | null {
+  const from = currentStop(root, stops);
+  if (from) return stops.indexOf(from) + (forward ? 1 : -1);
   if (!memory) return null;
 
   // The remembered stop was removed: go on from the stop that was above it.
@@ -256,6 +276,7 @@ export function registerMailReader<T>(shown: boolean, step: (direction: 1 | -1) 
   setKeyState('message-open', shown);
   // The message was closed: the next `n` or `p` starts from the open message again.
   if (!shown) memory = null;
+  showStart();
 
   return () => {
     if (reader !== mine) return;
