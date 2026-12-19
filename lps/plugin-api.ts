@@ -28,6 +28,13 @@ const STOPS = 'button[data-mv-conversation-card], [data-mv-conversation-header],
 const OPEN = 'open';
 const MORE = 'more';
 const SELECTED = 'data-lps-selected';
+// A stripe on the left edge of the selected message. The count button is filled, with the stripe at the row's edge (24px and its border away).
+const MARK_RULES = `
+[${SELECTED}] { --lps-mark: #1a73e8; --lps-mark-text: #fff; box-shadow: inset 3px 0 0 var(--lps-mark) !important; }
+.dark [${SELECTED}] { --lps-mark: #8ab4f8; --lps-mark-text: #202124; }
+[${SELECTED}][data-mv-conversation-more] { box-shadow: none !important; background: var(--lps-mark) !important; border-color: var(--lps-mark) !important; color: var(--lps-mark-text) !important; }
+[${SELECTED}][data-mv-conversation-more]::before { content: ''; position: absolute; inset-block: 0; inset-inline-start: -25px; width: 3px; background: var(--lps-mark); }
+`;
 
 // The Mail page's own refresh while the page is mounted; it shows the toolbar's busy state.
 let pageRefresh: (() => Promise<void>) | null = null;
@@ -111,14 +118,14 @@ function focusedStop(root: HTMLElement, stops: HTMLElement[]): HTMLElement | nul
   return stops.find((el) => stopKey(el) === OPEN) ?? null;
 }
 
-// A mark of our own: the browser draws no focus ring when the key came from a message body.
+// A mark of our own: an outline did not show on the page, and the browser draws no focus ring when the key came from a message body.
 // A rule and an attribute, not an inline style on blur: the window losing the focus also blurs the element.
 function mark(el: HTMLElement | null): void {
   if (!document.getElementById('lps-selected-stop')) {
     const style = document.createElement('style');
 
     style.id = 'lps-selected-stop';
-    style.textContent = `[${SELECTED}] { outline: 2px solid var(--color-ring) !important; outline-offset: -2px !important; }`;
+    style.textContent = MARK_RULES;
     document.head.appendChild(style);
   }
 

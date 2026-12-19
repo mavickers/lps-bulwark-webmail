@@ -354,7 +354,7 @@ describe('lps.stepConversation', () => {
     await p();
     const marked = () => Array.from(document.querySelectorAll('[data-lps-selected]')).map((el) => el.getAttribute('data-email-id'));
     expect(marked()).toEqual(['a']);
-    expect(document.getElementById('lps-selected-stop')!.textContent).toContain('[data-lps-selected] { outline: 2px solid');
+    expect(document.getElementById('lps-selected-stop')!.textContent).toContain('box-shadow: inset 3px 0 0 var(--lps-mark)');
 
     document.activeElement!.dispatchEvent(new FocusEvent('blur'));
     expect(marked()).toEqual(['a']);
