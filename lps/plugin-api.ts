@@ -322,6 +322,8 @@ async function refreshMail(method: string): Promise<void> {
 export function registerMailReader<T>(shown: boolean, step: (direction: 1 | -1) => T | null | undefined, open: (email: T) => unknown, close: () => void): () => void {
   const mine: MailReader = { shown, step, open: open as (email: never) => unknown, close };
 
+  releaseSearchFocus();
+
   reader = mine;
   setKeyState('message-open', shown);
   // The message was closed: the next `n` or `p` starts from the open message again.
@@ -334,6 +336,22 @@ export function registerMailReader<T>(shown: boolean, step: (direction: 1 | -1) 
     reader = null;
     setKeyState('message-open', false);
   };
+}
+
+// Not part of the plugin API: a fix of the page, installed with the Mail page's first hand-over.
+// After Enter runs a search, the search field gives up the focus, so the single keys work in the results.
+// The vendor's form (components/search/search-box.tsx) keeps the focus; its field carries `data-search-input`.
+let searchFocusReleased = false;
+function releaseSearchFocus(): void {
+  if (searchFocusReleased || typeof document === 'undefined') return;
+
+  searchFocusReleased = true;
+  document.addEventListener('submit', (e) => {
+    const field = e.target instanceof Element ? e.target.querySelector('[data-search-input]') : null;
+    const active = document.activeElement;
+
+    if (field && active instanceof HTMLElement && field.contains(active)) active.blur();
+  });
 }
 
 /** The Mail page hands over its refresh; returns the function that takes it back. */

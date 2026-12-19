@@ -93,6 +93,14 @@ describe('the Mail page registers its refresh', () => {
     }
   });
 
+  // The marker our code finds the search field by; without it the field keeps the focus after Enter, and nothing else reports it.
+  it('the search box still marks its field and submits through a form', () => {
+    const source = readFileSync(path.resolve(__dirname, '../../components/search/search-box.tsx'), 'utf8');
+
+    expect(source).toContain('data-search-input');
+    expect(source).toContain('<form');
+  });
+
   it('the host passes the calling plugin to our dispatcher', () => {
     const source = readFileSync(path.resolve(__dirname, '../../lib/plugin-sandbox/host-api.ts'), 'utf8');
 

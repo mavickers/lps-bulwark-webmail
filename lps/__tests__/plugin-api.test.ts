@@ -618,3 +618,27 @@ describe('lps.stepConversation', () => {
     expect(focused()).toBe('card:a');
   });
 });
+
+describe('the search field after Enter', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('gives up the focus when its form runs a search, and no other form does', () => {
+    registerMailReader(false, () => null, () => undefined, () => undefined)();
+    document.body.innerHTML = '<form id="search"><input data-search-input></form><form id="other"><input id="name"></form>';
+    const search = document.querySelector<HTMLInputElement>('[data-search-input]')!;
+    const name = document.querySelector<HTMLInputElement>('#name')!;
+    const submit = (id: string) => document.getElementById(id)!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    name.focus();
+    submit('other');
+    expect(document.activeElement).toBe(name);
+    submit('search');
+    expect(document.activeElement).toBe(name);
+
+    search.focus();
+    submit('search');
+    expect(document.activeElement).toBe(document.body);
+  });
+});
