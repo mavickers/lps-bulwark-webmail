@@ -341,6 +341,8 @@ export function registerMailReader<T>(shown: boolean, step: (direction: 1 | -1) 
 // Not part of the plugin API: a fix of the page, installed with the Mail page's first hand-over.
 // After Enter runs a search, the search field gives up the focus, so the single keys work in the results.
 // The vendor's form (components/search/search-box.tsx) keeps the focus; its field carries `data-search-input`.
+// Trap: the field's blur handler hands a text that differs from the search in force to `setSearchQuery`, which
+// cancels the running search. So the blur waits until the store holds the typed text and the page has drawn it.
 let searchFocusReleased = false;
 function releaseSearchFocus(): void {
   if (searchFocusReleased || typeof document === 'undefined') return;
@@ -349,8 +351,25 @@ function releaseSearchFocus(): void {
   document.addEventListener('submit', (e) => {
     const field = e.target instanceof Element ? e.target.querySelector('[data-search-input]') : null;
     const active = document.activeElement;
+    if (!field || !(active instanceof HTMLInputElement) || !field.contains(active)) return;
 
-    if (field && active instanceof HTMLElement && field.contains(active)) active.blur();
+    const inForce = () => document.activeElement === active && useEmailStore.getState().searchQuery === active.value;
+    let waiting = true;
+    const stop = () => {
+      waiting = false;
+      unsubscribe();
+    };
+    const check = () => {
+      if (!waiting || !inForce()) return;
+
+      stop();
+      setTimeout(() => { if (inForce()) active.blur(); }, 50);
+    };
+    const unsubscribe = useEmailStore.subscribe(check);
+
+    // A search that never takes the typed text (a trimmed one, a failed one) leaves the focus where it is.
+    setTimeout(stop, 3000);
+    check();
   });
 }
 

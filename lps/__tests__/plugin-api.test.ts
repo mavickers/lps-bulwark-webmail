@@ -620,25 +620,69 @@ describe('lps.stepConversation', () => {
 });
 
 describe('the search field after Enter', () => {
-  afterEach(() => {
-    document.body.innerHTML = '';
-  });
-
-  it('gives up the focus when its form runs a search, and no other form does', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
     registerMailReader(false, () => null, () => undefined, () => undefined)();
     document.body.innerHTML = '<form id="search"><input data-search-input></form><form id="other"><input id="name"></form>';
-    const search = document.querySelector<HTMLInputElement>('[data-search-input]')!;
-    const name = document.querySelector<HTMLInputElement>('#name')!;
-    const submit = (id: string) => document.getElementById(id)!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    useEmailStore.setState({ searchQuery: '' });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.innerHTML = '';
+    useEmailStore.setState({ searchQuery: '' });
+  });
 
+  const field = () => document.querySelector<HTMLInputElement>('[data-search-input]')!;
+  const submit = (id: string) => document.getElementById(id)!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  const type = (text: string) => {
+    field().focus();
+    field().value = text;
+  };
+
+  // The vendor's blur handler cancels the running search when the typed text is not yet the search in force.
+  it('keeps the focus until the store holds the typed text, then gives it up', () => {
+    type('invoice');
+    submit('search');
+    vi.advanceTimersByTime(500);
+    expect(document.activeElement).toBe(field());
+
+    useEmailStore.setState({ searchQuery: 'invoice' });
+    expect(document.activeElement).toBe(field());
+    vi.advanceTimersByTime(50);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('gives up the focus soon after Enter when the typed text is already the search in force', () => {
+    useEmailStore.setState({ searchQuery: 'invoice' });
+    type('invoice');
+    submit('search');
+    vi.advanceTimersByTime(50);
+
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('keeps the focus when the user types on, and when the search never takes the text', () => {
+    type('invoice');
+    submit('search');
+    useEmailStore.setState({ searchQuery: 'invoice' });
+    field().value = 'invoice 2026';
+    vi.advanceTimersByTime(50);
+    expect(document.activeElement).toBe(field());
+
+    submit('search');
+    vi.advanceTimersByTime(3000);
+    useEmailStore.setState({ searchQuery: 'invoice 2026' });
+    vi.advanceTimersByTime(100);
+    expect(document.activeElement).toBe(field());
+  });
+
+  it('leaves another form and another focused field alone', () => {
+    const name = document.querySelector<HTMLInputElement>('#name')!;
     name.focus();
     submit('other');
-    expect(document.activeElement).toBe(name);
     submit('search');
-    expect(document.activeElement).toBe(name);
+    vi.advanceTimersByTime(100);
 
-    search.focus();
-    submit('search');
-    expect(document.activeElement).toBe(document.body);
+    expect(document.activeElement).toBe(name);
   });
 });
