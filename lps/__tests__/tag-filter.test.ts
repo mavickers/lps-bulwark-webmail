@@ -3,7 +3,9 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { InstalledPlugin } from '@/lib/plugin-types';
+import { DEFAULT_POLICY } from '@/lib/admin/types';
 import { usePluginStore } from '@/stores/plugin-store';
+import { usePolicyStore } from '@/stores/policy-store';
 import { BEGINS_WITH_KEY, TAG_PLUGIN, tagFilterMatches } from '@/lps/tag-filter';
 
 const manifest = createRequire(import.meta.url)(path.resolve(__dirname, '../plugins/lps-mail-tags/manifest.json'));
@@ -18,6 +20,7 @@ function install(over: Partial<InstalledPlugin> = {}): void {
 describe('the filter of the tag menu', () => {
   beforeEach(() => {
     usePluginStore.setState({ plugins: [] });
+    usePolicyStore.setState({ policy: { ...DEFAULT_POLICY, features: { ...DEFAULT_POLICY.features, pluginsEnabled: true } } });
   });
 
   it('is the vendor\'s "contains" without the plugin', () => {
@@ -51,6 +54,24 @@ describe('the filter of the tag menu', () => {
     expect(tagFilterMatches('a2024', '20')).toBe(false);
   });
 
+  it('reads a text that starts with a separator as it is', () => {
+    install();
+
+    expect(tagFilterMatches('taxes-done', '-do')).toBe(true);
+    expect(tagFilterMatches('Work/Done', '/done')).toBe(true);
+    expect(tagFilterMatches('taxes-done', '-x')).toBe(false);
+  });
+
+  it('does not start a word inside a character of two units or after a mark', () => {
+    install();
+
+    expect(tagFilterMatches('𠮷野家', '野')).toBe(false);
+    expect(tagFilterMatches('𝐀bc', 'bc')).toBe(false);
+    expect(tagFilterMatches('e\u0301te\u0301', 'te')).toBe(false);
+    expect(tagFilterMatches('İstanbul', 's')).toBe(false);
+    expect(tagFilterMatches('𠮷 野家', '野')).toBe(true);
+  });
+
   it('keeps a nested tag when the whole name or one of its levels begins with the text', () => {
     install();
 
@@ -60,14 +81,25 @@ describe('the filter of the tag menu', () => {
     expect(tagFilterMatches('Work/Offers', 'f')).toBe(false);
   });
 
-  it('is "contains" with the setting off, with the plugin off, and with a stored value that is not true or false', () => {
+  it('is "contains" with the setting off and with the plugin off', () => {
     install({ settings: { [BEGINS_WITH_KEY]: false } });
     expect(tagFilterMatches('Offers', 'f')).toBe(true);
 
     install({ enabled: false, status: 'disabled' });
     expect(tagFilterMatches('Offers', 'f')).toBe(true);
+  });
 
+  it('is "contains" while the admin has plugins switched off', () => {
+    install();
+    usePolicyStore.setState({ policy: DEFAULT_POLICY });
+
+    expect(DEFAULT_POLICY.features.pluginsEnabled).toBe(false);
+    expect(tagFilterMatches('Offers', 'f')).toBe(true);
+  });
+
+  it('takes the default, "begins with", for a stored value that is not true or false', () => {
     install({ settings: { [BEGINS_WITH_KEY]: 'no' } });
+
     expect(tagFilterMatches('Offers', 'f')).toBe(false);
   });
 
