@@ -105,7 +105,7 @@ describe('the Mail page registers its refresh', () => {
     expect(source).toContain("'6': 'tag',");
     expect(source.match(/data-overflow-priority="6"/g)).toHaveLength(1);
     expect(source.slice(item, next)).toMatch(/aria-haspopup="menu"\s+aria-expanded=\{tagMenuOpen\}/);
-    expect(source.slice(item, next).match(/<Button\b/g)).toHaveLength(1);
+    expect(source.slice(item, next).match(/<[Bb]utton\b/g)).toHaveLength(1);
   });
 
   // The marker our code finds the search field by; without it the field keeps the focus after Enter, and nothing else reports it.

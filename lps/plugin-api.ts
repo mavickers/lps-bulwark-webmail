@@ -318,38 +318,46 @@ function openTagMenu(): boolean {
 }
 
 // The vendor's menu gives the focus to the button that opened it when it closes; Space and Enter would then press the tag button.
-// The focus goes back to the element that had it before `t`, or to no element when none had it or it is gone.
+// The focus goes back to the element that had it before `t`, or to no element when none had it or it cannot take it.
 function returnFocusAfter(button: HTMLElement, before: Element | null): void {
   let opened = false;
+  let byHand = false;
   let limit: ReturnType<typeof setTimeout> | undefined;
+  const isOpen = () => button.getAttribute('aria-expanded') === 'true';
   const done = () => {
-    watcher.disconnect();
-    button.removeEventListener('focus', back);
+    menuWatcher.disconnect();
+    button.removeEventListener('focus', onFocus);
     clearTimeout(limit);
     if (tagMenuWait === done) tagMenuWait = null;
   };
   const back = () => {
     done();
     if (before instanceof HTMLElement && before.isConnected && before !== document.body) before.focus({ preventScroll: true });
-    else button.blur();
+    if (document.activeElement === button) button.blur();
   };
-  const watcher = new MutationObserver(() => {
-    if (button.getAttribute('aria-expanded') === 'true') { opened = true; clearTimeout(limit); return; }
+  // A focus while the menu is open is the user's own click on the button: the focus stays where they put it.
+  const onFocus = () => {
+    if (isOpen()) byHand = true;
+    else if (opened && !byHand) back();
+  };
+  const menuWatcher = new MutationObserver(() => {
+    if (isOpen()) { opened = true; clearTimeout(limit); return; }
     if (!opened) return;
 
-    watcher.disconnect();
+    menuWatcher.disconnect();
+    if (byHand) { done(); return; }
     if (document.activeElement === button) { back(); return; }
 
-    // The menu returns the focus in an effect, after the attribute changed. A menu closed by a click elsewhere returns none.
-    button.addEventListener('focus', back);
+    // The menu returns the focus in an effect, which can run after this.
     limit = setTimeout(done, 500);
   });
 
   tagMenuWait?.();
   tagMenuWait = done;
-  watcher.observe(button, { attributes: true, attributeFilter: ['aria-expanded'] });
+  button.addEventListener('focus', onFocus);
+  menuWatcher.observe(button, { attributes: true, attributeFilter: ['aria-expanded'] });
   // The page can draw the open menu within the click itself, before this function runs.
-  opened = button.getAttribute('aria-expanded') === 'true';
+  opened = isOpen();
   // The click opened no menu.
   if (!opened) limit = setTimeout(done, 1000);
 }
@@ -397,8 +405,11 @@ export function registerMailReader<T>(shown: boolean, step: (direction: 1 | -1) 
 
   reader = mine;
   setKeyState('message-open', shown);
-  // The message was closed: the next `n` or `p` starts from the open message again.
-  if (!shown) memory = null;
+  // The message was closed: the next `n` or `p` starts from the open message again, and a tag menu left open is gone with its button.
+  if (!shown) {
+    memory = null;
+    tagMenuWait?.();
+  }
   showStart();
 
   return () => {

@@ -383,19 +383,99 @@ describe('lps.openTagMenu', () => {
       expect(document.activeElement?.id).toBe('message');
     });
 
-    it('goes back at once when the button has the focus as the menu closes', async () => {
+    it('stays on the tag button when the user clicked it while the menu was open', async () => {
       toolbar(page);
       show(true);
-      const { button } = menu();
+      const { button, close } = menu();
       document.getElementById('message')!.focus();
 
       await call('lps.openTagMenu');
       await tick();
       button.focus();
+      await close(false);
+      expect(document.activeElement?.id).toBe('tag');
+
+      // The wait has ended: a later focus on the button stays too.
+      document.getElementById('message')!.focus();
+      button.focus();
+      expect(document.activeElement?.id).toBe('tag');
+    });
+
+    it('leaves the tag button when the element before cannot take the focus any more', async () => {
+      toolbar(page);
+      show(true);
+      const { close } = menu();
+      const message = document.getElementById('message') as HTMLButtonElement;
+      message.focus();
+
+      await call('lps.openTagMenu');
+      await tick();
+      message.disabled = true;
+      await close();
+
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it('waits through an attribute change that is not the opening', async () => {
+      toolbar('<button id="message"></button>' + item(6, '<button id="tag" aria-haspopup="menu"></button>'));
+      show(true);
+      const button = document.getElementById('tag')!;
+      document.getElementById('message')!.focus();
+
+      await call('lps.openTagMenu');
       button.setAttribute('aria-expanded', 'false');
       await tick();
+      button.setAttribute('aria-expanded', 'true');
+      await tick();
+      button.setAttribute('aria-expanded', 'false');
+      await tick();
+      button.focus();
 
       expect(document.activeElement?.id).toBe('message');
+    });
+
+    it('gives up after a second when the click opened no menu', async () => {
+      toolbar(page);
+      show(true);
+      const button = document.getElementById('tag')!;
+      document.getElementById('message')!.focus();
+
+      await call('lps.openTagMenu');
+      await new Promise((r) => setTimeout(r, 1050));
+      // A menu the user opens later by mouse is not this key's menu.
+      button.setAttribute('aria-expanded', 'true');
+      await tick();
+      button.setAttribute('aria-expanded', 'false');
+      await tick();
+      button.focus();
+
+      expect(document.activeElement?.id).toBe('tag');
+    });
+
+    it.each([
+      ['a second press of the key', () => call('lps.openTagMenu')],
+      ['the message being closed', async () => { leave(); show(false); }],
+    ])('ends the wait of the press before at %s', async (_name, end) => {
+      toolbar(page + '<button id="other"></button>');
+      show(true);
+      const { button, close } = menu();
+      const message = document.getElementById('message')!;
+      const returned = vi.fn();
+      message.focus();
+      message.addEventListener('focus', returned);
+
+      await call('lps.openTagMenu');
+      await tick();
+      // The menu closes and no focus comes back yet: the first wait is still on.
+      await close(false);
+      document.getElementById('other')!.focus();
+      await end();
+      await tick();
+      button.setAttribute('aria-expanded', 'false');
+      await tick();
+      button.focus();
+
+      expect(returned).not.toHaveBeenCalled();
     });
 
     it('leaves the tag button when no element had the focus, or the element is gone', async () => {
