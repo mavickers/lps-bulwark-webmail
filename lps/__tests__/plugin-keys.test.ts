@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { registerShortcuts } from '@/lib/plugin-sandbox/shortcuts';
 import type { SandboxInstance } from '@/lib/plugin-sandbox/host-bridge';
 import { DEFAULT_POLICY } from '@/lib/admin/types';
@@ -272,6 +274,79 @@ describe('single keys for plugins', () => {
     expect(record('first', 'a')).toMatchObject({ single: true, refused: null });
     expect(record('second', 'b')?.refused).toBe('taken');
     expect(pluginKeyRecords().filter((r) => r.pluginId === 'second')).toHaveLength(1);
+  });
+});
+
+describe('the second key of g then a letter', () => {
+  const key = (k: string, init: KeyboardEventInit = {}, target: EventTarget = document.body) => {
+    const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(e);
+
+    return e;
+  };
+  const later = () => new Promise((r) => setTimeout(r, 0));
+  let plugin: ReturnType<typeof instance>;
+
+  beforeEach(() => {
+    plugin = instance('go');
+    disposers.push(registerShortcuts(plugin, [{ id: 'tag', keys: 't', label: 'Tag' }, { id: 'up', keys: 'u', label: 'Up' }]));
+  });
+  afterEach(async () => {
+    vi.useRealTimers();
+    key('x');
+    await later();
+  });
+
+  it('stays with the app after g, once', async () => {
+    key('g');
+    expect(key('t').defaultPrevented).toBe(false);
+    expect(plugin.invokeHook).not.toHaveBeenCalled();
+
+    await later();
+    expect(key('t').defaultPrevented).toBe(true);
+  });
+
+  it('is the plugin\'s when another key came between, when the letter is none of the vendor\'s, or with Shift', async () => {
+    key('g');
+    key('x');
+    await later();
+    expect(key('t').defaultPrevented).toBe(true);
+
+    key('g');
+    expect(key('u').defaultPrevented).toBe(true);
+    await later();
+
+    key('g', { shiftKey: true });
+    expect(key('t').defaultPrevented).toBe(true);
+  });
+
+  it('is the plugin\'s again 1.5 seconds after g', () => {
+    vi.useFakeTimers();
+    key('g');
+    vi.advanceTimersByTime(1501);
+
+    expect(key('t').defaultPrevented).toBe(true);
+  });
+
+  it('does not count a g typed in a text field, with a modifier, or held', async () => {
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+
+    key('g', {}, field);
+    expect(key('t').defaultPrevented).toBe(true);
+    await later();
+    key('g', { ctrlKey: true });
+    expect(key('t').defaultPrevented).toBe(true);
+    await later();
+    key('g', { repeat: true });
+    expect(key('t').defaultPrevented).toBe(true);
+  });
+
+  it('copies the vendor\'s letters and wait', () => {
+    const source = readFileSync(path.resolve(__dirname, '../../hooks/use-keyboard-shortcuts.ts'), 'utf8');
+
+    expect(source).toContain('const GO_TO_SEQUENCE_MS = 1500;');
+    expect(source.match(/const GO_TO_KEYS: Record<string, GoToMailboxTarget> = \{([^}]*)\}/)?.[1].match(/\b[a-z](?=:)/g)).toEqual(['i', 's', 't', 'd', 'a']);
   });
 });
 

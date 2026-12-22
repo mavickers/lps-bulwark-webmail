@@ -2,7 +2,7 @@
 // context a plugin's handler gets. Called from lib/plugin-sandbox/shortcuts.ts,
 // which passes its own parsed key and reserved list, so neither is copied here.
 
-import { isKeyboardLayerOpen } from '@/lib/keyboard';
+import { isEditableEventTarget, isKeyboardLayerOpen } from '@/lib/keyboard';
 import { idsFromSelectionKeys } from '@/lib/plugin-mail-hooks';
 import { pluginHasPermission } from '@/lib/plugin-sandbox/permissions';
 import { useEmailStore } from '@/stores/email-store';
@@ -60,6 +60,11 @@ const records = new Map<string, PluginKeyRecord>();
 const pendingConditions = new Map<string, { pluginId: string; state: KeyCondition }>();
 // Whether each state holds now; the page that owns a state sets it.
 const stateNow: Record<KeyState, boolean> = { 'message-open': false, 'rows-selected': false };
+// The vendor's Mail keys `g` then a letter (go to a folder), copied from hooks/use-keyboard-shortcuts.ts (GO_TO_KEYS, GO_TO_SEQUENCE_MS).
+// The second key stays with the app, or a plugin key on one of these letters would end the sequence.
+const GO_TO_LETTERS = new Set(['i', 's', 't', 'd', 'a']);
+const GO_TO_MS = 1500;
+let goKeyAt: number | null = null;
 // A state that is worked out at the key press, because no page reports each of its changes.
 const stateChecks: Partial<Record<KeyState, () => boolean>> = {};
 
@@ -164,9 +169,28 @@ export function areSingleKeysOn(): boolean {
   return useSettingsStore.getState().singleKeyShortcuts !== false;
 }
 
-/** Key press: whether to pass over this binding. A single key is passed over while switched off, a key with a condition outside its state. */
+// Notes a plain `g` outside a text field. The key after it ends the wait, after the plugin keys have looked at it.
+function noteGoKey(e: KeyboardEvent): void {
+  if (e.key === 'Shift' || e.repeat) return;
+
+  const starts = e.key === 'g' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditableEventTarget(e) && !isKeyboardLayerOpen();
+
+  if (starts) goKeyAt = Date.now();
+  else if (goKeyAt !== null) setTimeout(() => { goKeyAt = null; }, 0);
+}
+
+if (typeof window !== 'undefined') window.addEventListener('keydown', noteGoKey, true);
+
+function isGoToLetter(combo: ParsedKey): boolean {
+  if (goKeyAt === null || Date.now() - goKeyAt > GO_TO_MS) return false;
+
+  return !combo.shift && !combo.ctrl && !combo.alt && !combo.meta && GO_TO_LETTERS.has(combo.key);
+}
+
+/** Key press: whether to pass over this binding. A single key is passed over while switched off, a key with a condition outside its state, the second key of `g` then a letter. */
 export function skipsPluginKey(combo: ParsedKey, reserved: ReadonlySet<string>): boolean {
   if (isSingleKey(combo, reserved) && !areSingleKeysOn()) return true;
+  if (isGoToLetter(combo)) return true;
 
   return conditionFails(combo);
 }
