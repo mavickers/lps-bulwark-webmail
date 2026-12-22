@@ -9,6 +9,8 @@ export const TAG_PLUGIN = 'lps-mail-tags';
 export const BEGINS_WITH_KEY = 'filterBeginsWith';
 
 const PLUGIN_ON = 'data-lps-mail-tags';
+// How long Enter waits for its tag to change before it leaves the menu open.
+const PICK_WAIT_MS = 2000;
 /** The single row that the filter leaves: the field holds text, and the list after it has one row. A row of the unfiltered list has a wrapper of its own and never matches. */
 export const ONLY_MATCH = `html[${PLUGIN_ON}] [role="menu"] div:has(> svg + input[type="text"]:not(:placeholder-shown)) + div > [role="menuitemcheckbox"]:only-child`;
 const ONLY_MATCH_RULES = `
@@ -59,21 +61,45 @@ function isFilterField(el: EventTarget | null): el is HTMLInputElement {
   return el instanceof HTMLInputElement && el.type === 'text' && !!el.parentElement?.querySelector(':scope > svg') && !!el.closest('[role="menu"]');
 }
 
-// Enter in the filter field with one tag left: a click on that tag, then the menu closes as with Escape.
+// Ends the wait for the tag of the last Enter.
+let pickWait: (() => void) | null = null;
+
+// Enter in the filter field with one tag left: a click on that tag; once the tag has changed, the menu closes as with Escape.
 function pickOnlyMatch(e: KeyboardEvent): void {
-  if (e.key !== 'Enter' || e.isComposing || e.repeat || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+  // 229: Safari reports the Enter that confirms composed text without isComposing.
+  if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || e.repeat || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
   if (!isFilterField(e.target) || !e.target.value.trim() || !tagPlugin()) return;
 
   const field = e.target;
-  const rows = field.closest('[role="menu"]')?.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]');
+  const rows = field.closest('[role="menu"]')?.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]:not(:has([data-menu-label]))');
 
   if (rows?.length !== 1) return;
 
+  // Immediate: a menu's own key handler is on the window too, and would open a tag submenu again after it closed.
   e.preventDefault();
-  e.stopPropagation();
+  e.stopImmediatePropagation();
+  closeAfterChange(field, rows[0]);
   rows[0].click();
-  // Only while the menu is there: an Escape that no menu takes would close the open message.
-  if (field.isConnected) field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+}
+
+// The page can drop a click (a write is still going on), so the menu closes only when the row shows the change.
+function closeAfterChange(field: HTMLInputElement, row: HTMLElement): void {
+  pickWait?.();
+
+  const observer = new MutationObserver(() => {
+    end();
+    // Only while the menu is there: an Escape that no menu takes would close the open message.
+    if (field.isConnected) field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  });
+  const timer = setTimeout(() => end(), PICK_WAIT_MS);
+  const end = () => {
+    observer.disconnect();
+    clearTimeout(timer);
+    pickWait = null;
+  };
+
+  pickWait = end;
+  observer.observe(row, { attributes: true, attributeFilter: ['aria-checked'] });
 }
 
 // The mark of the only match, as the mark of a row under the arrow keys (lps/plugin-api.ts). The rules apply while <html> carries the attribute.

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { TagPicker } from '@/components/email/tag-picker';
 import { DEFAULT_POLICY } from '@/lib/admin/types';
 import type { InstalledPlugin } from '@/lib/plugin-types';
@@ -19,6 +19,18 @@ const onToggle = vi.fn();
 const escapes = vi.fn();
 const noteEscape = (e: KeyboardEvent) => { if (e.key === 'Escape') escapes(); };
 
+// The page's part: it keeps the tags, and drops a toggle while `dropped` is set.
+let dropped = false;
+function Menu() {
+  const [ids, setIds] = React.useState<string[]>([]);
+  const toggle = (id: string) => {
+    onToggle(id);
+    if (!dropped) setIds((now) => (now.includes(id) ? now.filter((other) => other !== id) : [...now, id]));
+  };
+
+  return <div role="menu"><TagPicker selectedIds={ids} onToggle={toggle} /></div>;
+}
+
 function plugins(enabled: boolean, pluginsEnabled = true): void {
   usePluginStore.setState({ plugins: [{ ...manifest, enabled, status: enabled ? 'running' : 'disabled', settings: {} } as unknown as InstalledPlugin] });
   usePolicyStore.setState({ policy: { ...DEFAULT_POLICY, features: { ...DEFAULT_POLICY.features, pluginsEnabled } } });
@@ -32,17 +44,20 @@ function type(text: string): HTMLInputElement {
   return field;
 }
 
+// As lps/tag-filter.ts tells the two fields apart: the filter field has the search icon beside it.
+const isFilterFieldLike = (el: HTMLElement) => !!el.parentElement?.querySelector(':scope > svg');
 const shown = () => screen.queryAllByRole('menuitemcheckbox').map((row) => row.textContent);
 const enter = (field: HTMLElement, init: KeyboardEventInit = {}) => fireEvent.keyDown(field, { key: 'Enter', ...init });
 
 describe('the tag menu with the plugin lps-mail-tags', () => {
   beforeEach(() => {
     onToggle.mockReset();
+    dropped = false;
     escapes.mockReset();
     useSettingsStore.setState({ emailKeywords: TAGS, nestedTags: false });
     plugins(true);
     window.addEventListener('keydown', noteEscape);
-    render(<div role="menu"><TagPicker selectedIds={[]} onToggle={onToggle} /></div>);
+    render(<Menu />);
   });
   afterEach(() => {
     window.removeEventListener('keydown', noteEscape);
@@ -70,12 +85,27 @@ describe('the tag menu with the plugin lps-mail-tags', () => {
     expect(shown()).toEqual(['Offers']);
   });
 
-  it('picks the only match on Enter, closes the menu as Escape does, and the app does not see the Enter', () => {
+  it('picks the only match on Enter and closes the menu as Escape does, once the tag has changed', async () => {
     const field = type('fam');
+    const later = vi.fn();
 
+    window.addEventListener('keydown', later, true);
     expect(enter(field)).toBe(false);
+    window.removeEventListener('keydown', later, true);
+
+    expect(later).not.toHaveBeenCalled();
     expect(onToggle).toHaveBeenCalledExactlyOnceWith('family');
-    expect(escapes).toHaveBeenCalledOnce();
+    await waitFor(() => expect(escapes).toHaveBeenCalledOnce());
+    expect(screen.getByRole('menuitemcheckbox')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('leaves the menu open when the page drops the click', async () => {
+    dropped = true;
+    enter(type('fam'));
+
+    expect(onToggle).toHaveBeenCalledOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(escapes).not.toHaveBeenCalled();
   });
 
   it('marks the only match, and no row with two matches, with no text, with spaces only or with the plugin off', () => {
@@ -102,8 +132,9 @@ describe('the tag menu with the plugin lps-mail-tags', () => {
     expect(enter(type('tax'))).toBe(true);
     expect(enter(type('zzz'))).toBe(true);
     expect(enter(type('  '))).toBe(true);
-    expect(enter(type('fam'), { shiftKey: true })).toBe(true);
-    expect(enter(type('fam'), { isComposing: true })).toBe(true);
+    for (const init of [{ shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { repeat: true }, { isComposing: true }, { keyCode: 229 }]) {
+      expect(enter(type('fam'), init)).toBe(true);
+    }
 
     expect(onToggle).not.toHaveBeenCalled();
     expect(escapes).not.toHaveBeenCalled();
@@ -114,10 +145,15 @@ describe('the tag menu with the plugin lps-mail-tags', () => {
     expect(enter(type('offers'))).toBe(true);
     expect(onToggle).not.toHaveBeenCalled();
 
+    plugins(true, false);
+    expect(enter(type('offers'))).toBe(true);
+    expect(onToggle).not.toHaveBeenCalled();
+
     plugins(true);
     type('fam');
     fireEvent.click(screen.getByTestId('tag-picker-new'));
-    enter(screen.getByLabelText('new_tag_placeholder'));
+    fireEvent.change(screen.getByLabelText('new_tag_placeholder'), { target: { value: 'fam' } });
+    expect(isFilterFieldLike(screen.getByLabelText('new_tag_placeholder'))).toBe(false);
     expect(onToggle).not.toHaveBeenCalled();
     expect(escapes).not.toHaveBeenCalled();
   });
