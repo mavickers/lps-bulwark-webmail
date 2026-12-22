@@ -1,6 +1,6 @@
 /* global module */
 // Single Mail keys: "u" goes back to the list from an open message and refreshes the list otherwise, "n"/"p" step through the open conversation,
-// and "j"/"k" open the next or previous conversation while a message is open.
+// and "j"/"k" open the next or previous conversation while a message is open. "t" opens the tag menu of the open message.
 
 let api = null;
 
@@ -8,7 +8,7 @@ let api = null;
 const MAIL_PATH = /^\/(?:[a-z]{2}(?:-[A-Z]{2})?(?:\/|$))?(?:mail(?:\/.*)?)?$/;
 
 // The keys that are the plugin's only in one state; in every other state they stay with the app.
-const CONDITIONS = { listNext: 'message-open', listPrevious: 'message-open' };
+const CONDITIONS = { listNext: 'message-open', listPrevious: 'message-open', tagMenu: 'message-open' };
 
 function onMail(path) {
   return typeof path === 'string' && MAIL_PATH.test(path);
@@ -52,5 +52,14 @@ module.exports = {
     conversationPrevious: { keys: 'p', label: 'Previous message of the open conversation', handler: step('stepConversation', 'previous') },
     listNext: { keys: 'j', label: 'Next conversation, while a message is open', handler: step('stepMailList', 'next') },
     listPrevious: { keys: 'k', label: 'Previous conversation, while a message is open', handler: step('stepMailList', 'previous') },
+    tagMenu: {
+      keys: 't',
+      label: 'Tag menu of the open message',
+      handler(context) {
+        if (!applies(context)) return;
+
+        api.lps.openTagMenu().catch(() => {});
+      },
+    },
   },
 };

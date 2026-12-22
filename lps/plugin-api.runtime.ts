@@ -8,6 +8,8 @@ export function lpsRuntime(callApi: CallApi) {
   return {
     /** With a message open, goes back to the list as Escape does; resolves false when no message is shown (email:read). */
     closeMessage: () => callApi('lps.closeMessage', []) as Promise<boolean>,
+    /** With a message open, opens the tag menu of the reader toolbar as a click on its tag button does; resolves false when the button is not on the toolbar (email:read). */
+    openTagMenu: () => callApi('lps.openTagMenu', []) as Promise<boolean>,
     /** Refreshes the mail list as the Refresh button does (email:read). */
     refreshMail: () => callApi('lps.refreshMail', []) as Promise<void>,
     /** Limits one of the plugin's keys to a state ('message-open'); call it from `activate` and return the promise (ui:keyboard). */

@@ -65,6 +65,8 @@ describe('api.lps in the sandbox', () => {
     expect(last()).toMatchObject({ method: 'lps.stepMailList', args: ['previous'] });
     void lps.closeMessage().catch(() => {});
     expect(last()).toMatchObject({ method: 'lps.closeMessage', args: [] });
+    void lps.openTagMenu().catch(() => {});
+    expect(last()).toMatchObject({ method: 'lps.openTagMenu', args: [] });
   }, 30_000);
 });
 
@@ -91,6 +93,19 @@ describe('the Mail page registers its refresh', () => {
     for (const marker of ['data-reader-scroll=""', 'data-mv-conversation-card=""', 'data-mv-conversation-header=""', 'data-mv-conversation-more=""', 'data-mv-conversation-expanded=""', 'data-mv-open-folded=""', 'data-mv-open-header={', 'data-mv-conversation-before=""', 'data-mv-conversation-after=""']) {
       expect(source).toContain(marker);
     }
+  });
+
+  // What `t` finds the tag button by: the toolbar item with the priority 6. A vendor renumbering makes the key do nothing or open another menu.
+  it('the tag button is still the toolbar item with the priority 6', () => {
+    const source = readFileSync(path.resolve(__dirname, '../../components/email/email-viewer.tsx'), 'utf8');
+    const item = source.indexOf('<div data-overflow-item data-overflow-priority="6"');
+    // Up to the menu the button opens: the item's own markup, with the one button in it.
+    const next = source.indexOf('<ContextMenu ref={tagMenu.menuRef}', item);
+
+    expect(source).toContain("'6': 'tag',");
+    expect(source.match(/data-overflow-priority="6"/g)).toHaveLength(1);
+    expect(source.slice(item, next)).toMatch(/aria-haspopup="menu"\s+aria-expanded=\{tagMenuOpen\}/);
+    expect(source.slice(item, next).match(/<Button\b/g)).toHaveLength(1);
   });
 
   // The marker our code finds the search field by; without it the field keeps the focus after Enter, and nothing else reports it.

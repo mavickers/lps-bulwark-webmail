@@ -30,6 +30,8 @@ const STOPS = 'button[data-mv-conversation-card], [data-mv-conversation-header],
 const OPEN = 'open';
 const MORE = 'more';
 const SELECTED = 'data-lps-selected';
+// The tag button of the reader toolbar. The vendor gives it no name of its own: its wrapper is the toolbar item with the priority 6.
+const TAG_BUTTON = '[data-overflow-item][data-overflow-priority="6"] button[aria-haspopup="menu"]';
 // A stripe on the left edge of the selected message. The count button is filled, with the stripe at the row's edge (24px and its border away).
 const MARK_RULES = `
 [${SELECTED}] { --lps-mark: #1a73e8; --lps-mark-text: #fff; box-shadow: inset 3px 0 0 var(--lps-mark) !important; }
@@ -48,10 +50,13 @@ let watcher: MutationObserver | null = null;
 let inUse = false;
 // Whether the focus moved after the last step or click: the newer of the two says where the next step starts.
 let focusNewer = false;
+// Ends the wait for the tag menu that `t` opened last.
+let tagMenuWait: (() => void) | null = null;
 
 /** Method → permission of the plugin API group `lps`, joined into PERM_PER_METHOD. */
 export const LPS_PERMS: Readonly<Record<string, Permission | null>> = {
   'lps.closeMessage': 'email:read',
+  'lps.openTagMenu': 'email:read',
   'lps.refreshMail': 'email:read',
   'lps.setKeyCondition': 'ui:keyboard',
   'lps.stepConversation': 'email:read',
@@ -74,6 +79,8 @@ export async function dispatchLps(plugin: Pick<InstalledPlugin, 'id'>, method: s
   switch (method) {
     case 'lps.closeMessage':
       return closeMessage();
+    case 'lps.openTagMenu':
+      return openTagMenu();
     case 'lps.refreshMail':
       return refreshMail(method);
     case 'lps.setKeyCondition':
@@ -290,6 +297,61 @@ function closeMessage(): boolean {
   reader.close();
 
   return true;
+}
+
+/** `t` with a message open: clicks the tag button of the reader toolbar. Answers whether the button was on the toolbar. */
+function openTagMenu(): boolean {
+  if (!reader?.shown) return false;
+
+  // In a narrow toolbar the button is in the ⋮ menu and not displayed: the key does nothing then.
+  const button = Array.from(document.querySelectorAll<HTMLButtonElement>(TAG_BUTTON)).find((el) => !el.disabled && el.getClientRects().length > 0);
+  if (!button) return false;
+  // A click on the button of an open menu closes it; two fast presses can both arrive before the first one opened it.
+  if (button.getAttribute('aria-expanded') === 'true') return true;
+
+  const before = document.activeElement;
+
+  button.click();
+  if (before !== button) returnFocusAfter(button, before);
+
+  return true;
+}
+
+// The vendor's menu gives the focus to the button that opened it when it closes; Space and Enter would then press the tag button.
+// The focus goes back to the element that had it before `t`, or to no element when none had it or it is gone.
+function returnFocusAfter(button: HTMLElement, before: Element | null): void {
+  let opened = false;
+  let limit: ReturnType<typeof setTimeout> | undefined;
+  const done = () => {
+    watcher.disconnect();
+    button.removeEventListener('focus', back);
+    clearTimeout(limit);
+    if (tagMenuWait === done) tagMenuWait = null;
+  };
+  const back = () => {
+    done();
+    if (before instanceof HTMLElement && before.isConnected && before !== document.body) before.focus({ preventScroll: true });
+    else button.blur();
+  };
+  const watcher = new MutationObserver(() => {
+    if (button.getAttribute('aria-expanded') === 'true') { opened = true; clearTimeout(limit); return; }
+    if (!opened) return;
+
+    watcher.disconnect();
+    if (document.activeElement === button) { back(); return; }
+
+    // The menu returns the focus in an effect, after the attribute changed. A menu closed by a click elsewhere returns none.
+    button.addEventListener('focus', back);
+    limit = setTimeout(done, 500);
+  });
+
+  tagMenuWait?.();
+  tagMenuWait = done;
+  watcher.observe(button, { attributes: true, attributeFilter: ['aria-expanded'] });
+  // The page can draw the open menu within the click itself, before this function runs.
+  opened = button.getAttribute('aria-expanded') === 'true';
+  // The click opened no menu.
+  if (!opened) limit = setTimeout(done, 1000);
 }
 
 /** `j`/`k` with a message open: opens the next or previous row of the mail list. Stays at the ends. */

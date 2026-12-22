@@ -12,8 +12,9 @@ const closeMessage = vi.fn();
 const setKeyCondition = vi.fn();
 const stepConversation = vi.fn();
 const stepMailList = vi.fn();
+const openTagMenu = vi.fn();
 const error = vi.fn();
-const lps = { closeMessage, refreshMail, setKeyCondition, stepConversation, stepMailList };
+const lps = { closeMessage, openTagMenu, refreshMail, setKeyCondition, stepConversation, stepMailList };
 const context = (over: Record<string, unknown> = {}) => ({ layerOpen: false, path: '/', selectedEmailIds: [], openEmailId: null, ...over });
 const press = (ctx: unknown) => plugin.shortcuts.refresh.handler(ctx);
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -24,6 +25,7 @@ beforeEach(() => {
   setKeyCondition.mockReset().mockResolvedValue(undefined);
   stepConversation.mockReset().mockResolvedValue(undefined);
   stepMailList.mockReset().mockResolvedValue(undefined);
+  openTagMenu.mockReset().mockResolvedValue(true);
   error.mockReset();
   plugin.activate({ lps, toast: { error } });
 });
@@ -33,12 +35,12 @@ describe('plugin lps-mail-keys', () => {
     expect(manifest.id).toBe('lps-mail-keys');
     expect(manifest.permissions).toEqual(['ui:keyboard', 'email:read']);
     expect(Object.fromEntries(Object.entries(plugin.shortcuts).map(([id, sc]) => [id, (sc as { keys: string }).keys]))).toEqual({
-      refresh: 'u', conversationNext: 'n', conversationPrevious: 'p', listNext: 'j', listPrevious: 'k',
+      refresh: 'u', conversationNext: 'n', conversationPrevious: 'p', listNext: 'j', listPrevious: 'k', tagMenu: 't',
     });
   });
 
-  it('limits j and k, and no other key, to the state message-open', () => {
-    expect(setKeyCondition.mock.calls).toEqual([['listNext', 'message-open'], ['listPrevious', 'message-open']]);
+  it('limits j, k and t, and no other key, to the state message-open', () => {
+    expect(setKeyCondition.mock.calls).toEqual([['listNext', 'message-open'], ['listPrevious', 'message-open'], ['tagMenu', 'message-open']]);
     for (const [keyId] of setKeyCondition.mock.calls) expect(plugin.shortcuts[keyId]).toBeDefined();
   });
 
@@ -64,6 +66,20 @@ describe('plugin lps-mail-keys', () => {
     await settle();
 
     expect(call.mock.calls).toEqual([[direction]]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('t opens the tag menu on Mail only, and not under a layer', async () => {
+    plugin.shortcuts.tagMenu.handler(context({ path: '/calendar' }));
+    plugin.shortcuts.tagMenu.handler(context({ layerOpen: true }));
+    plugin.shortcuts.tagMenu.handler(undefined);
+    expect(openTagMenu).not.toHaveBeenCalled();
+
+    openTagMenu.mockRejectedValueOnce(new Error('no session'));
+    plugin.shortcuts.tagMenu.handler(context());
+    await settle();
+
+    expect(openTagMenu.mock.calls).toEqual([[]]);
     expect(error).not.toHaveBeenCalled();
   });
 
