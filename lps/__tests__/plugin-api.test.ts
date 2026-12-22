@@ -360,7 +360,9 @@ describe('lps.openTagMenu', () => {
       await frame();
 
       expect(document.activeElement?.id).toBe('menu');
-      expect(document.getElementById('lps-tag-menu')?.textContent).toContain('[role="menuitemcheckbox"]:focus');
+      const rules = document.getElementById('lps-tag-menu')!.textContent!;
+      expect(rules).toContain('[role="menu"] :is([role="menuitemcheckbox"]:not(:has([data-menu-label])), [data-testid="tag-picker-new"]):focus {');
+      expect(rules).toContain('.dark [role="menu"] :is(');
     });
 
     it('takes the focus from a row the menu focused itself', async () => {
@@ -391,6 +393,35 @@ describe('lps.openTagMenu', () => {
       expect(document.activeElement?.id).toBe('filter');
     });
 
+    it('does not take a menu of check items for the tag menu', async () => {
+      toolbar(page);
+      show(true);
+      opens('<button role="menuitemcheckbox" id="first"><span data-menu-label>Group by date</span></button>');
+      document.getElementById('message')!.focus();
+
+      await call('lps.openTagMenu');
+      await tick();
+      await frame();
+      await frame();
+
+      expect(document.activeElement?.id).toBe('message');
+    });
+
+    it('stops trying when the tag button is gone', async () => {
+      toolbar(page);
+      show(true);
+      opens('<button role="menuitemcheckbox" id="first"></button>');
+      document.getElementById('message')!.focus();
+
+      await call('lps.openTagMenu');
+      document.getElementById('tag')!.closest('[data-overflow-item]')!.remove();
+      await tick();
+      await frame();
+      await frame();
+
+      expect(document.activeElement?.id).toBe('message');
+    });
+
     it('leaves another open menu alone when the tag menu did not open', async () => {
       toolbar(page + '<div id="other" role="menu" tabindex="-1"><button role="menuitemcheckbox"></button></div>');
       show(true);
@@ -416,7 +447,15 @@ describe('lps.openTagMenu', () => {
     const rows = '<button role="menuitemcheckbox" id="a"></button><button role="menuitemcheckbox" id="b"></button><button role="menuitemcheckbox" id="c"></button>';
 
     beforeEach(async () => {
-      toolbar(item(6, '<button id="tag" aria-haspopup="menu"></button>') + `<div id="menu" role="menu" tabindex="-1">${rows}</div><div id="plain" role="menu" tabindex="-1"><button role="menuitem" id="only"></button></div>`);
+      toolbar(item(6, '<button id="tag" aria-haspopup="menu"></button>')
+        + `<div id="menu" role="menu" tabindex="-1">${rows}</div>`
+        + '<div id="plain" role="menu" tabindex="-1"><button role="menuitem" id="only"></button></div>'
+        // The vendor's own check items: not a menu of tags.
+        + '<div role="menu" tabindex="-1"><button role="menuitemcheckbox" id="check"><span data-menu-label>Group by date</span></button></div>'
+        // A tag menu with a filter field and the "New tag" row, as a submenu of a right-click menu.
+        + '<div role="menu" tabindex="-1"><button role="menuitem" id="parent"></button><button role="menuitem" id="parent2"></button>'
+        + '<div role="menu" tabindex="-1"><input type="text" id="filter"><button role="menuitemcheckbox" id="x"></button><button role="menuitem" id="new"></button></div></div>'
+        + '<button id="elsewhere"></button>');
       show(true);
       await call('lps.openTagMenu');
       vendor.mockReset();
@@ -429,12 +468,40 @@ describe('lps.openTagMenu', () => {
       ['a', 'ArrowDown', false], ['b', 'ArrowUp', false], ['b', 'ArrowDown', false], ['c', 'ArrowUp', false], ['menu', 'ArrowDown', false],
       ['c', 'End', false], ['a', 'Enter', false],
       // A menu without tag rows keeps the vendor's way round.
-      ['only', 'ArrowDown', false], ['only', 'ArrowUp', false],
+      ['only', 'ArrowDown', false], ['only', 'ArrowUp', false], ['check', 'ArrowDown', false], ['check', 'ArrowUp', false],
+      ['parent', 'ArrowUp', false], ['parent2', 'ArrowDown', false],
+      ['filter', 'ArrowUp', true], ['filter', 'ArrowDown', false], ['x', 'ArrowUp', false], ['x', 'ArrowDown', false], ['new', 'ArrowDown', true], ['new', 'ArrowUp', false],
+      // An element outside every menu keeps its arrows.
+      ['elsewhere', 'ArrowUp', false], ['elsewhere', 'ArrowDown', false],
     ])('with the focus on %s, %s is stopped: %s', (id, key, stopped) => {
       document.getElementById(id)!.focus();
 
       expect(press(key)).toBe(stopped);
       expect(vendor).toHaveBeenCalledTimes(stopped ? 0 : 1);
+    });
+
+    it('with the focus on no element, Up is stopped while a tag menu is open, and Down is not', () => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      const send = (key: string) => {
+        const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+        document.body.dispatchEvent(e);
+
+        return e.defaultPrevented;
+      };
+
+      expect(send('ArrowUp')).toBe(true);
+      expect(send('ArrowDown')).toBe(false);
+
+      document.querySelectorAll('[role="menu"]').forEach((el) => el.remove());
+      expect(send('ArrowUp')).toBe(false);
+    });
+
+    it('leaves a key of a text composition alone', () => {
+      document.getElementById('c')!.focus();
+      const e = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true, isComposing: true });
+      document.activeElement!.dispatchEvent(e);
+
+      expect(e.defaultPrevented).toBe(false);
     });
   });
 

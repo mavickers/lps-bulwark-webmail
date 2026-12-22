@@ -40,10 +40,11 @@ const MARK_RULES = `
 [${SELECTED}][data-mv-conversation-more] { box-shadow: none !important; background: var(--lps-mark) !important; border-color: var(--lps-mark) !important; color: var(--lps-mark-text) !important; }
 [${SELECTED}][data-mv-conversation-more]::before { content: ''; position: absolute; inset-block: 0; inset-inline-start: -25px; width: 3px; background: var(--lps-mark); }
 `;
-// The vendor's tag rows draw nothing when they have the focus; the arrows would move an invisible highlight.
+// The vendor's tag rows, and the "New tag" row under them, draw nothing when they have the focus; the arrows would move an invisible highlight.
+const TAG_ROW = '[role="menu"] :is([role="menuitemcheckbox"]:not(:has([data-menu-label])), [data-testid="tag-picker-new"]):focus';
 const TAG_ROW_RULES = `
-[role="menu"] [role="menuitemcheckbox"]:focus { --lps-mark: #1a73e8; background-color: var(--color-muted); box-shadow: inset 3px 0 0 var(--lps-mark); outline: none; }
-.dark [role="menu"] [role="menuitemcheckbox"]:focus { --lps-mark: #8ab4f8; }
+${TAG_ROW} { --lps-mark: #1a73e8; background-color: var(--color-muted); box-shadow: inset 3px 0 0 var(--lps-mark); outline: none; }
+.dark ${TAG_ROW} { --lps-mark: #8ab4f8; }
 `;
 
 // The Mail page's own refresh while the page is mounted; it shows the toolbar's busy state.
@@ -336,29 +337,49 @@ function openTagMenu(): boolean {
   return true;
 }
 
+// A row of the vendor's tag picker. The menu's own check items ("Group by date") have the same role and a label element inside.
+function isTagRow(el: HTMLElement): boolean {
+  return el.matches('[role="menuitemcheckbox"]') && !el.querySelector('[data-menu-label]');
+}
+
+// A menu level whose own entries include tag rows.
+function isTagMenu(menu: HTMLElement): boolean {
+  return menuLevelItems(menu).some(isTagRow);
+}
+
+function openTagMenus(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('[role="menu"]')).filter((el) => !el.parentElement?.closest('[role="menu"]') && isTagMenu(el));
+}
+
 // The vendor's menu goes round from the last row to the first and back. In a menu of tags the arrows stay at the ends,
 // and Up does nothing while no row is highlighted. From the first use of `t` on, also for a tag menu opened by mouse.
 function stopAtTagMenuEnds(e: KeyboardEvent): void {
-  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  if (e.isComposing || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
 
   const active = document.activeElement;
   const menu = active instanceof HTMLElement ? active.closest<HTMLElement>('[role="menu"]') : null;
-  if (!menu || !menu.querySelector('[role="menuitemcheckbox"]')) return;
+  // The focus is on no element (a tag was just created in the menu): the vendor's Up would go to the last entry.
+  const outside = !menu && (!active || active === document.body) && e.key === 'ArrowUp' && openTagMenus().length > 0;
 
-  const items = menuLevelItems(menu);
-  const at = items.indexOf(active as HTMLElement);
-  if (e.key === 'ArrowDown' ? at !== items.length - 1 : at > 0) return;
+  if (!outside) {
+    if (!menu || !isTagMenu(menu)) return;
+
+    const items = menuLevelItems(menu);
+    const at = items.indexOf(active as HTMLElement);
+    if (e.key === 'ArrowDown' ? at !== items.length - 1 : at > 0) return;
+  }
 
   e.preventDefault();
   e.stopImmediatePropagation();
 }
 
 // The focus goes into the opened menu: to its filter field, or without one to the menu itself, so that no row is highlighted
-// until Down (the first row) or Up (the last). Without this the keys stay in a message body that had the focus.
+// until Down. A message body that had the focus keeps the arrow keys for itself, so the focus must not stay there.
 // The vendor's menu cannot take the focus before it is placed, so this tries again for some frames.
 function focusTagMenu(button: HTMLElement, tries: number): void {
-  const menus = Array.from(document.querySelectorAll<HTMLElement>('[role="menu"]')).filter((el) => el.querySelector('[role="menuitemcheckbox"]') && !el.parentElement?.closest('[role="menu"]'));
-  const menu = button.getAttribute('aria-expanded') === 'true' ? menus.at(-1) : undefined;
+  if (!button.isConnected) return;
+
+  const menu = button.getAttribute('aria-expanded') === 'true' ? openTagMenus().at(-1) : undefined;
   const target = menu?.querySelector<HTMLElement>('input[type="text"]') ?? menu;
 
   target?.focus({ preventScroll: true });
