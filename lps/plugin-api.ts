@@ -1,3 +1,4 @@
+import { menuLevelItems } from '@/components/ui/context-menu';
 import type { Email } from '@/lib/jmap/types';
 import type { InstalledPlugin, Permission } from '@/lib/plugin-types';
 import { refreshMailView } from '@/lib/manual-mail-refresh';
@@ -57,6 +58,7 @@ let inUse = false;
 let focusNewer = false;
 // Ends the wait for the tag menu that `t` opened last.
 let tagMenuWait: (() => void) | null = null;
+let tagMenuEnds = false;
 
 /** Method → permission of the plugin API group `lps`, joined into PERM_PER_METHOD. */
 export const LPS_PERMS: Readonly<Record<string, Permission | null>> = {
@@ -320,12 +322,35 @@ function openTagMenu(): boolean {
 
   const before = document.activeElement;
 
+  // Before the click: the menu adds its own key listener when it opens, and ours must run first.
+  if (!tagMenuEnds) {
+    tagMenuEnds = true;
+    window.addEventListener('keydown', stopAtTagMenuEnds, true);
+  }
+
   button.click();
   if (before !== button) returnFocusAfter(button, before);
   addRules('lps-tag-menu', TAG_ROW_RULES);
   focusTagMenu(button, 30);
 
   return true;
+}
+
+// The vendor's menu goes round from the last row to the first and back. In a menu of tags the arrows stay at the ends,
+// and Up does nothing while no row is highlighted. From the first use of `t` on, also for a tag menu opened by mouse.
+function stopAtTagMenuEnds(e: KeyboardEvent): void {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+
+  const active = document.activeElement;
+  const menu = active instanceof HTMLElement ? active.closest<HTMLElement>('[role="menu"]') : null;
+  if (!menu || !menu.querySelector('[role="menuitemcheckbox"]')) return;
+
+  const items = menuLevelItems(menu);
+  const at = items.indexOf(active as HTMLElement);
+  if (e.key === 'ArrowDown' ? at !== items.length - 1 : at > 0) return;
+
+  e.preventDefault();
+  e.stopImmediatePropagation();
 }
 
 // The focus goes into the opened menu: to its filter field, or without one to the menu itself, so that no row is highlighted

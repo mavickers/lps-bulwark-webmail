@@ -404,6 +404,40 @@ describe('lps.openTagMenu', () => {
     });
   });
 
+  describe('the arrows at the ends of a tag menu', () => {
+    // The vendor's menu listens on the window, after ours.
+    const vendor = vi.fn();
+    const press = (key: string) => {
+      const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      document.activeElement!.dispatchEvent(e);
+
+      return e.defaultPrevented;
+    };
+    const rows = '<button role="menuitemcheckbox" id="a"></button><button role="menuitemcheckbox" id="b"></button><button role="menuitemcheckbox" id="c"></button>';
+
+    beforeEach(async () => {
+      toolbar(item(6, '<button id="tag" aria-haspopup="menu"></button>') + `<div id="menu" role="menu" tabindex="-1">${rows}</div><div id="plain" role="menu" tabindex="-1"><button role="menuitem" id="only"></button></div>`);
+      show(true);
+      await call('lps.openTagMenu');
+      vendor.mockReset();
+      window.addEventListener('keydown', vendor, true);
+    });
+    afterEach(() => window.removeEventListener('keydown', vendor, true));
+
+    it.each([
+      ['a', 'ArrowUp', true], ['c', 'ArrowDown', true], ['menu', 'ArrowUp', true],
+      ['a', 'ArrowDown', false], ['b', 'ArrowUp', false], ['b', 'ArrowDown', false], ['c', 'ArrowUp', false], ['menu', 'ArrowDown', false],
+      ['c', 'End', false], ['a', 'Enter', false],
+      // A menu without tag rows keeps the vendor's way round.
+      ['only', 'ArrowDown', false], ['only', 'ArrowUp', false],
+    ])('with the focus on %s, %s is stopped: %s', (id, key, stopped) => {
+      document.getElementById(id)!.focus();
+
+      expect(press(key)).toBe(stopped);
+      expect(vendor).toHaveBeenCalledTimes(stopped ? 0 : 1);
+    });
+  });
+
   describe('the focus after the menu closes', () => {
     // The vendor's menu: the click opens it, and closing it gives the focus to the button a moment after the attribute changes.
     const menu = () => {
