@@ -1,3 +1,4 @@
+import { menuLevelItems } from '@/components/ui/context-menu';
 import type { Email } from '@/lib/jmap/types';
 import type { InstalledPlugin, Permission } from '@/lib/plugin-types';
 import { refreshMailView } from '@/lib/manual-mail-refresh';
@@ -30,12 +31,20 @@ const STOPS = 'button[data-mv-conversation-card], [data-mv-conversation-header],
 const OPEN = 'open';
 const MORE = 'more';
 const SELECTED = 'data-lps-selected';
+// The tag button of the reader toolbar. The vendor gives it no name of its own: its wrapper is the toolbar item with the priority 6.
+const TAG_BUTTON = '[data-overflow-item][data-overflow-priority="6"] button[aria-haspopup="menu"]';
 // A stripe on the left edge of the selected message. The count button is filled, with the stripe at the row's edge (24px and its border away).
 const MARK_RULES = `
 [${SELECTED}] { --lps-mark: #1a73e8; --lps-mark-text: #fff; box-shadow: inset 3px 0 0 var(--lps-mark) !important; }
 .dark [${SELECTED}] { --lps-mark: #8ab4f8; --lps-mark-text: #202124; }
 [${SELECTED}][data-mv-conversation-more] { box-shadow: none !important; background: var(--lps-mark) !important; border-color: var(--lps-mark) !important; color: var(--lps-mark-text) !important; }
 [${SELECTED}][data-mv-conversation-more]::before { content: ''; position: absolute; inset-block: 0; inset-inline-start: -25px; width: 3px; background: var(--lps-mark); }
+`;
+// The vendor's tag rows, and the "New tag" row under them, draw nothing when they have the focus; the arrows would move an invisible highlight.
+const TAG_ROW = '[role="menu"] :is([role="menuitemcheckbox"]:not(:has([data-menu-label])), [data-testid="tag-picker-new"]):focus';
+const TAG_ROW_RULES = `
+${TAG_ROW} { --lps-mark: #1a73e8; background-color: var(--color-muted); box-shadow: inset 3px 0 0 var(--lps-mark); outline: none; }
+.dark ${TAG_ROW} { --lps-mark: #8ab4f8; }
 `;
 
 // The Mail page's own refresh while the page is mounted; it shows the toolbar's busy state.
@@ -48,10 +57,14 @@ let watcher: MutationObserver | null = null;
 let inUse = false;
 // Whether the focus moved after the last step or click: the newer of the two says where the next step starts.
 let focusNewer = false;
+// Ends the wait for the tag menu that `t` opened last.
+let tagMenuWait: (() => void) | null = null;
+let tagMenuEnds = false;
 
 /** Method → permission of the plugin API group `lps`, joined into PERM_PER_METHOD. */
 export const LPS_PERMS: Readonly<Record<string, Permission | null>> = {
   'lps.closeMessage': 'email:read',
+  'lps.openTagMenu': 'email:read',
   'lps.refreshMail': 'email:read',
   'lps.setKeyCondition': 'ui:keyboard',
   'lps.stepConversation': 'email:read',
@@ -74,6 +87,8 @@ export async function dispatchLps(plugin: Pick<InstalledPlugin, 'id'>, method: s
   switch (method) {
     case 'lps.closeMessage':
       return closeMessage();
+    case 'lps.openTagMenu':
+      return openTagMenu();
     case 'lps.refreshMail':
       return refreshMail(method);
     case 'lps.setKeyCondition':
@@ -151,16 +166,20 @@ function onClick(e: MouseEvent): void {
   mark(stop);
 }
 
+function addRules(id: string, rules: string): void {
+  if (document.getElementById(id)) return;
+
+  const style = document.createElement('style');
+
+  style.id = id;
+  style.textContent = rules;
+  document.head.appendChild(style);
+}
+
 // A mark of our own: an outline did not show on the page, and the browser draws no focus ring when the key came from a message body.
 // A rule and an attribute, not an inline style on blur: the window losing the focus also blurs the element.
 function mark(el: HTMLElement | null): void {
-  if (el && !document.getElementById('lps-selected-stop')) {
-    const style = document.createElement('style');
-
-    style.id = 'lps-selected-stop';
-    style.textContent = MARK_RULES;
-    document.head.appendChild(style);
-  }
+  if (el) addRules('lps-selected-stop', MARK_RULES);
 
   for (const old of Array.from(document.querySelectorAll(`[${SELECTED}]`))) if (old !== el) old.removeAttribute(SELECTED);
   el?.setAttribute(SELECTED, '');
@@ -292,6 +311,127 @@ function closeMessage(): boolean {
   return true;
 }
 
+/** `t` with a message open: clicks the tag button of the reader toolbar. Answers whether the button was on the toolbar. */
+function openTagMenu(): boolean {
+  if (!reader?.shown) return false;
+
+  // In a narrow toolbar the button is in the ⋮ menu and not displayed: the key does nothing then.
+  const button = Array.from(document.querySelectorAll<HTMLButtonElement>(TAG_BUTTON)).find((el) => !el.disabled && el.getClientRects().length > 0);
+  if (!button) return false;
+  // A click on the button of an open menu closes it; two fast presses can both arrive before the first one opened it.
+  if (button.getAttribute('aria-expanded') === 'true') return true;
+
+  const before = document.activeElement;
+
+  // Before the click: the menu adds its own key listener when it opens, and ours must run first.
+  if (!tagMenuEnds) {
+    tagMenuEnds = true;
+    window.addEventListener('keydown', stopAtTagMenuEnds, true);
+  }
+
+  button.click();
+  if (before !== button) returnFocusAfter(button, before);
+  addRules('lps-tag-menu', TAG_ROW_RULES);
+  focusTagMenu(button, 30);
+
+  return true;
+}
+
+// A row of the vendor's tag picker. The menu's own check items ("Group by date") have the same role and a label element inside.
+function isTagRow(el: HTMLElement): boolean {
+  return el.matches('[role="menuitemcheckbox"]') && !el.querySelector('[data-menu-label]');
+}
+
+// A menu level whose own entries include tag rows.
+function isTagMenu(menu: HTMLElement): boolean {
+  return menuLevelItems(menu).some(isTagRow);
+}
+
+function openTagMenus(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('[role="menu"]')).filter((el) => !el.parentElement?.closest('[role="menu"]') && isTagMenu(el));
+}
+
+// The vendor's menu goes round from the last row to the first and back. In a menu of tags the arrows stay at the ends,
+// and Up does nothing while no row is highlighted. From the first use of `t` on, also for a tag menu opened by mouse.
+function stopAtTagMenuEnds(e: KeyboardEvent): void {
+  if (e.isComposing || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+
+  const active = document.activeElement;
+  const menu = active instanceof HTMLElement ? active.closest<HTMLElement>('[role="menu"]') : null;
+  // The focus is on no element (a tag was just created in the menu): the vendor's Up would go to the last entry.
+  const outside = !menu && (!active || active === document.body) && e.key === 'ArrowUp' && openTagMenus().length > 0;
+
+  if (!outside) {
+    if (!menu || !isTagMenu(menu)) return;
+
+    const items = menuLevelItems(menu);
+    const at = items.indexOf(active as HTMLElement);
+    if (e.key === 'ArrowDown' ? at !== items.length - 1 : at > 0) return;
+  }
+
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}
+
+// The focus goes into the opened menu: to its filter field, or without one to the menu itself, so that no row is highlighted
+// until Down. A message body that had the focus keeps the arrow keys for itself, so the focus must not stay there.
+// The vendor's menu cannot take the focus before it is placed, so this tries again for some frames.
+function focusTagMenu(button: HTMLElement, tries: number): void {
+  if (!button.isConnected) return;
+
+  const menu = button.getAttribute('aria-expanded') === 'true' ? openTagMenus().at(-1) : undefined;
+  const target = menu?.querySelector<HTMLElement>('input[type="text"]') ?? menu;
+
+  target?.focus({ preventScroll: true });
+  if (target && document.activeElement === target) return;
+  if (tries > 0) requestAnimationFrame(() => focusTagMenu(button, tries - 1));
+}
+
+// The vendor's menu gives the focus to the button that opened it when it closes; Space and Enter would then press the tag button.
+// The focus goes back to the element that had it before `t`, or to no element when none had it or it cannot take it.
+function returnFocusAfter(button: HTMLElement, before: Element | null): void {
+  let opened = false;
+  let byHand = false;
+  let limit: ReturnType<typeof setTimeout> | undefined;
+  const isOpen = () => button.getAttribute('aria-expanded') === 'true';
+  const done = () => {
+    menuWatcher.disconnect();
+    button.removeEventListener('focus', onFocus);
+    clearTimeout(limit);
+    if (tagMenuWait === done) tagMenuWait = null;
+  };
+  const back = () => {
+    done();
+    if (before instanceof HTMLElement && before.isConnected && before !== document.body) before.focus({ preventScroll: true });
+    if (document.activeElement === button) button.blur();
+  };
+  // A focus while the menu is open is the user's own click on the button: the focus stays where they put it.
+  const onFocus = () => {
+    if (isOpen()) byHand = true;
+    else if (opened && !byHand) back();
+  };
+  const menuWatcher = new MutationObserver(() => {
+    if (isOpen()) { opened = true; clearTimeout(limit); return; }
+    if (!opened) return;
+
+    menuWatcher.disconnect();
+    if (byHand) { done(); return; }
+    if (document.activeElement === button) { back(); return; }
+
+    // The menu returns the focus in an effect, which can run after this.
+    limit = setTimeout(done, 500);
+  });
+
+  tagMenuWait?.();
+  tagMenuWait = done;
+  button.addEventListener('focus', onFocus);
+  menuWatcher.observe(button, { attributes: true, attributeFilter: ['aria-expanded'] });
+  // The page can draw the open menu within the click itself, before this function runs.
+  opened = isOpen();
+  // The click opened no menu.
+  if (!opened) limit = setTimeout(done, 1000);
+}
+
 /** `j`/`k` with a message open: opens the next or previous row of the mail list. Stays at the ends. */
 async function stepMailList(to: Direction): Promise<void> {
   if (!reader?.shown) return;
@@ -335,8 +475,11 @@ export function registerMailReader<T>(shown: boolean, step: (direction: 1 | -1) 
 
   reader = mine;
   setKeyState('message-open', shown);
-  // The message was closed: the next `n` or `p` starts from the open message again.
-  if (!shown) memory = null;
+  // The message was closed: the next `n` or `p` starts from the open message again, and a tag menu left open is gone with its button.
+  if (!shown) {
+    memory = null;
+    tagMenuWait?.();
+  }
   showStart();
 
   return () => {
