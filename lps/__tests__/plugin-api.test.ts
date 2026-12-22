@@ -335,6 +335,75 @@ describe('lps.openTagMenu', () => {
     expect(clicked).not.toHaveBeenCalled();
   });
 
+  describe('the focus when the menu opens', () => {
+    const frame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
+    const page = '<button id="message"></button>' + item(6, '<button id="tag" aria-haspopup="menu" aria-expanded="false"></button>');
+    // The vendor's menu: drawn on the body a moment after the click.
+    const opens = (inner: string) => {
+      const button = document.getElementById('tag')!;
+      button.addEventListener('click', () => {
+        button.setAttribute('aria-expanded', 'true');
+        setTimeout(() => document.body.insertAdjacentHTML('beforeend', `<div id="menu" role="menu" tabindex="-1">${inner}</div>`), 0);
+      });
+    };
+
+    it('goes to the menu itself, with no row highlighted', async () => {
+      toolbar(page);
+      show(true);
+      opens('<button role="menuitemcheckbox" id="first"></button><button role="menuitemcheckbox"></button>');
+      document.getElementById('message')!.focus();
+
+      await call('lps.openTagMenu');
+      expect(document.activeElement?.id).toBe('message');
+      await tick();
+      await frame();
+      await frame();
+
+      expect(document.activeElement?.id).toBe('menu');
+      expect(document.getElementById('lps-tag-menu')?.textContent).toContain('[role="menuitemcheckbox"]:focus');
+    });
+
+    it('takes the focus from a row the menu focused itself', async () => {
+      toolbar(page);
+      show(true);
+      opens('<button role="menuitemcheckbox" id="first"></button>');
+      const button = document.getElementById('tag')!;
+      button.addEventListener('click', () => setTimeout(() => document.getElementById('first')!.focus(), 0));
+
+      await call('lps.openTagMenu');
+      await tick();
+      await frame();
+      await frame();
+
+      expect(document.activeElement?.id).toBe('menu');
+    });
+
+    it('goes to the filter field when the menu has one', async () => {
+      toolbar(page);
+      show(true);
+      opens('<input type="text" id="filter"><button role="menuitemcheckbox"></button>');
+
+      await call('lps.openTagMenu');
+      await tick();
+      await frame();
+      await frame();
+
+      expect(document.activeElement?.id).toBe('filter');
+    });
+
+    it('leaves another open menu alone when the tag menu did not open', async () => {
+      toolbar(page + '<div id="other" role="menu" tabindex="-1"><button role="menuitemcheckbox"></button></div>');
+      show(true);
+      document.getElementById('message')!.focus();
+
+      await call('lps.openTagMenu');
+      await frame();
+      await frame();
+
+      expect(document.activeElement?.id).toBe('message');
+    });
+  });
+
   describe('the focus after the menu closes', () => {
     // The vendor's menu: the click opens it, and closing it gives the focus to the button a moment after the attribute changes.
     const menu = () => {

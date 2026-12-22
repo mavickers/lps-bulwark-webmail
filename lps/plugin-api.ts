@@ -39,6 +39,11 @@ const MARK_RULES = `
 [${SELECTED}][data-mv-conversation-more] { box-shadow: none !important; background: var(--lps-mark) !important; border-color: var(--lps-mark) !important; color: var(--lps-mark-text) !important; }
 [${SELECTED}][data-mv-conversation-more]::before { content: ''; position: absolute; inset-block: 0; inset-inline-start: -25px; width: 3px; background: var(--lps-mark); }
 `;
+// The vendor's tag rows draw nothing when they have the focus; the arrows would move an invisible highlight.
+const TAG_ROW_RULES = `
+[role="menu"] [role="menuitemcheckbox"]:focus { --lps-mark: #1a73e8; background-color: var(--color-muted); box-shadow: inset 3px 0 0 var(--lps-mark); outline: none; }
+.dark [role="menu"] [role="menuitemcheckbox"]:focus { --lps-mark: #8ab4f8; }
+`;
 
 // The Mail page's own refresh while the page is mounted; it shows the toolbar's busy state.
 let pageRefresh: (() => Promise<void>) | null = null;
@@ -158,16 +163,20 @@ function onClick(e: MouseEvent): void {
   mark(stop);
 }
 
+function addRules(id: string, rules: string): void {
+  if (document.getElementById(id)) return;
+
+  const style = document.createElement('style');
+
+  style.id = id;
+  style.textContent = rules;
+  document.head.appendChild(style);
+}
+
 // A mark of our own: an outline did not show on the page, and the browser draws no focus ring when the key came from a message body.
 // A rule and an attribute, not an inline style on blur: the window losing the focus also blurs the element.
 function mark(el: HTMLElement | null): void {
-  if (el && !document.getElementById('lps-selected-stop')) {
-    const style = document.createElement('style');
-
-    style.id = 'lps-selected-stop';
-    style.textContent = MARK_RULES;
-    document.head.appendChild(style);
-  }
+  if (el) addRules('lps-selected-stop', MARK_RULES);
 
   for (const old of Array.from(document.querySelectorAll(`[${SELECTED}]`))) if (old !== el) old.removeAttribute(SELECTED);
   el?.setAttribute(SELECTED, '');
@@ -313,8 +322,23 @@ function openTagMenu(): boolean {
 
   button.click();
   if (before !== button) returnFocusAfter(button, before);
+  addRules('lps-tag-menu', TAG_ROW_RULES);
+  focusTagMenu(button, 30);
 
   return true;
+}
+
+// The focus goes into the opened menu: to its filter field, or without one to the menu itself, so that no row is highlighted
+// until Down (the first row) or Up (the last). Without this the keys stay in a message body that had the focus.
+// The vendor's menu cannot take the focus before it is placed, so this tries again for some frames.
+function focusTagMenu(button: HTMLElement, tries: number): void {
+  const menus = Array.from(document.querySelectorAll<HTMLElement>('[role="menu"]')).filter((el) => el.querySelector('[role="menuitemcheckbox"]') && !el.parentElement?.closest('[role="menu"]'));
+  const menu = button.getAttribute('aria-expanded') === 'true' ? menus.at(-1) : undefined;
+  const target = menu?.querySelector<HTMLElement>('input[type="text"]') ?? menu;
+
+  target?.focus({ preventScroll: true });
+  if (target && document.activeElement === target) return;
+  if (tries > 0) requestAnimationFrame(() => focusTagMenu(button, tries - 1));
 }
 
 // The vendor's menu gives the focus to the button that opened it when it closes; Space and Enter would then press the tag button.
