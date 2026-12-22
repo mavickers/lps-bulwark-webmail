@@ -11,6 +11,7 @@ import { MetadataTooLargeError } from "@/lib/jmap/bulwark-metadata";
 import { buildKeywordTree, chooseKeywordId, isKeywordNameTaken, MAX_KEYWORD_ID_LENGTH, type KeywordNode } from "@/lib/keyword-nesting";
 import { useKeywordFormat } from "@/hooks/use-keyword-format";
 import { useRestriction } from "@/hooks/use-restriction";
+import { tagFilterMatches } from "@/lps/tag-filter";
 import {
   TagScopeContext,
   clientForLogin,
@@ -139,7 +140,7 @@ export function TagPicker({
     () =>
       trimmedQuery
         ? [...keywords.map((keyword) => keyword.id), ...unknownIds].filter((id) =>
-            tagName(id).toLowerCase().includes(trimmedQuery),
+            tagFilterMatches(tagName(id), trimmedQuery),
           )
         : [],
     [keywords, unknownIds, trimmedQuery, tagName],

@@ -1,0 +1,76 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import type { InstalledPlugin } from '@/lib/plugin-types';
+import { usePluginStore } from '@/stores/plugin-store';
+import { useSettingsStore } from '@/stores/settings-store';
+import { BEGINS_WITH_KEY, TAG_PLUGIN, tagFilterMatches } from '@/lps/tag-filter';
+
+const manifest = createRequire(import.meta.url)(path.resolve(__dirname, '../plugins/lps-mail-tags/manifest.json'));
+
+// The plugin as the store holds it: the manifest's schema, and only the settings the user changed.
+function install(over: Partial<InstalledPlugin> = {}): void {
+  const plugin = { ...manifest, enabled: true, status: 'running', settings: {}, ...over } as unknown as InstalledPlugin;
+
+  usePluginStore.setState({ plugins: [plugin] });
+}
+
+describe('the filter of the tag menu', () => {
+  beforeEach(() => {
+    usePluginStore.setState({ plugins: [] });
+    useSettingsStore.setState({ nestedTags: false });
+  });
+
+  it('is the vendor\'s "contains" without the plugin', () => {
+    expect(tagFilterMatches('Offers', 'f')).toBe(true);
+    expect(tagFilterMatches('Offers', 'x')).toBe(false);
+  });
+
+  it('keeps only the names that begin with the text once the plugin is on, with the setting untouched', () => {
+    install();
+
+    expect(tagFilterMatches('Family', 'f')).toBe(true);
+    expect(tagFilterMatches('Family', 'fam')).toBe(true);
+    expect(tagFilterMatches('Offers', 'f')).toBe(false);
+    expect(tagFilterMatches('Family', 'amily')).toBe(false);
+  });
+
+  it('keeps a nested tag when the whole name or one of its levels begins with the text, with nested tags on', () => {
+    install();
+    useSettingsStore.setState({ nestedTags: true });
+
+    expect(tagFilterMatches('Work/Family', 'f')).toBe(true);
+    expect(tagFilterMatches('Work/Family', 'w')).toBe(true);
+    expect(tagFilterMatches('Work/Family', 'work/f')).toBe(true);
+    expect(tagFilterMatches('Work/Offers', 'f')).toBe(false);
+
+    useSettingsStore.setState({ nestedTags: false });
+    expect(tagFilterMatches('Work/Family', 'f')).toBe(false);
+  });
+
+  it('is "contains" with the setting off, with the plugin off, and with a stored value that is not true or false', () => {
+    install({ settings: { [BEGINS_WITH_KEY]: false } });
+    expect(tagFilterMatches('Offers', 'f')).toBe(true);
+
+    install({ enabled: false, status: 'disabled' });
+    expect(tagFilterMatches('Offers', 'f')).toBe(true);
+
+    install({ settings: { [BEGINS_WITH_KEY]: 'no' } });
+    expect(tagFilterMatches('Offers', 'f')).toBe(false);
+  });
+
+  it('reads the plugin and the key that the manifest declares', () => {
+    expect(manifest.id).toBe(TAG_PLUGIN);
+    expect(Object.keys(manifest.settingsSchema)).toEqual([BEGINS_WITH_KEY]);
+  });
+
+  it('is what the vendor\'s tag menu filters with: fails if a vendor merge drops our two lines', () => {
+    const source = readFileSync(path.resolve(__dirname, '../../components/email/tag-picker.tsx'), 'utf8');
+
+    expect(source).toContain('import { tagFilterMatches } from "@/lps/tag-filter";');
+    expect(source).toContain('tagFilterMatches(tagName(id), trimmedQuery)');
+    expect(source).toContain('const trimmedQuery = query.trim().toLowerCase();');
+    expect(source).not.toContain('.includes(trimmedQuery)');
+  });
+});
