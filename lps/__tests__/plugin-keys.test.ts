@@ -7,7 +7,7 @@ import { useSettingsStore } from '@/stores/settings-store';
 import { useEmailStore } from '@/stores/email-store';
 import { usePluginStore } from '@/stores/plugin-store';
 import type { InstalledPlugin } from '@/lib/plugin-types';
-import { pluginKeyRecords, setKeyCondition, setKeyState } from '@/lps/plugin-keys';
+import { pluginKeyRecords, setKeyCondition, setKeyState, setKeyStateCheck } from '@/lps/plugin-keys';
 
 function instance(pluginId: string) {
   return { pluginId, invokeHook: vi.fn(async () => undefined) } as unknown as SandboxInstance & { invokeHook: ReturnType<typeof vi.fn> };
@@ -40,6 +40,8 @@ beforeEach(() => {
 afterEach(() => {
   while (disposers.length) disposers.pop()!();
   setKeyState('message-open', false);
+  setKeyState('rows-selected', false);
+  setKeyStateCheck('rows-selected', null);
   document.body.innerHTML = '';
 });
 
@@ -290,6 +292,48 @@ describe('a condition on a plugin key', () => {
 
     expect(plugin.invokeHook).toHaveBeenCalledTimes(1);
     expect(inside.defaultPrevented).toBe(true);
+  });
+
+  it('takes a key with a list of states while one of them holds', () => {
+    const plugin = instance('cond');
+    setKeyCondition('cond', 'tag', ['message-open', 'rows-selected']);
+    disposers.push(registerShortcuts(plugin, [{ id: 'tag', keys: 't', label: 'Tag' }]));
+
+    expect(press('t').defaultPrevented).toBe(false);
+    expect(record('cond', 'tag')?.condition).toEqual(['message-open', 'rows-selected']);
+
+    setKeyState('rows-selected', true);
+    expect(press('t').defaultPrevented).toBe(true);
+
+    setKeyState('rows-selected', false);
+    setKeyState('message-open', true);
+    expect(press('t').defaultPrevented).toBe(true);
+    expect(plugin.invokeHook).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks a state with a check at each key press', () => {
+    const plugin = instance('cond');
+    let ticked = false;
+    setKeyCondition('cond', 'tag', ['rows-selected']);
+    setKeyStateCheck('rows-selected', () => ticked);
+    disposers.push(registerShortcuts(plugin, [{ id: 'tag', keys: 't', label: 'Tag' }]));
+
+    expect(press('t').defaultPrevented).toBe(false);
+    ticked = true;
+    expect(press('t').defaultPrevented).toBe(true);
+    ticked = false;
+    expect(press('t').defaultPrevented).toBe(false);
+
+    // Without the check the reported value counts again.
+    setKeyStateCheck('rows-selected', null);
+    setKeyState('rows-selected', true);
+    expect(press('t').defaultPrevented).toBe(true);
+  });
+
+  it('refuses a list that is empty, repeats a state or names an unknown one', () => {
+    expect(() => setKeyCondition('cond', 'down', [])).toThrow('empty or names a state twice');
+    expect(() => setKeyCondition('cond', 'down', ['message-open', 'message-open'])).toThrow('empty or names a state twice');
+    expect(() => setKeyCondition('cond', 'down', ['message-open', 'nowhere'])).toThrow('unknown state "nowhere"');
   });
 
   it('does not touch a key of the same plugin without a condition', () => {

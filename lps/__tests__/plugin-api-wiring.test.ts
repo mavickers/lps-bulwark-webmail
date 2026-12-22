@@ -108,6 +108,24 @@ describe('the Mail page registers its refresh', () => {
     expect(source.slice(item, next).match(/<[Bb]utton\b/g)).toHaveLength(1);
   });
 
+  // What `t` finds the list toolbar's tag button by: a menu button with the tag icon as its child, apart from a row's hover button by that button's test id.
+  it('the list toolbar still has its tag button as a menu button with the icon inside', () => {
+    const toolbar = readFileSync(path.resolve(__dirname, '../../components/email/mv-list-toolbar.tsx'), 'utf8');
+    const hover = readFileSync(path.resolve(__dirname, '../../components/email/email-hover-actions.tsx'), 'utf8');
+
+    expect(toolbar).toMatch(/<button\s+type="button"\s+\{\.\.\.toggleFrom\(tagMenu\)\}\s+aria-haspopup="menu"\s+aria-expanded=\{tagOpen\}[^>]*>\s*<Tag className="[^"]*" \/>\s*<\/button>/);
+    expect(toolbar.match(/<Tag\b/g)).toHaveLength(1);
+    expect(hover).toContain('data-testid={`hover-action-${actionId}`}');
+    expect(hover).toContain('aria-haspopup={actionId === "tag" ? "menu" : undefined}');
+  });
+
+  it('the tag icon is drawn with the class tabler-icon-tag', async () => {
+    const { Tag } = await import('@/components/icons');
+    const { container } = render(React.createElement(Tag));
+
+    expect(container.querySelector('svg.tabler-icon-tag')).not.toBeNull();
+  });
+
   // The marker our code finds the search field by; without it the field keeps the focus after Enter, and nothing else reports it.
   it('the search box still marks its field and submits through a form', () => {
     const source = readFileSync(path.resolve(__dirname, '../../components/search/search-box.tsx'), 'utf8');

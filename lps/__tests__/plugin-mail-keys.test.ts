@@ -39,8 +39,8 @@ describe('plugin lps-mail-keys', () => {
     });
   });
 
-  it('limits j, k and t, and no other key, to the state message-open', () => {
-    expect(setKeyCondition.mock.calls).toEqual([['listNext', 'message-open'], ['listPrevious', 'message-open'], ['tagMenu', 'message-open']]);
+  it('limits j and k to the state message-open, t to it and to rows-selected, and no other key', () => {
+    expect(setKeyCondition.mock.calls).toEqual([['listNext', 'message-open'], ['listPrevious', 'message-open'], ['tagMenu', ['message-open', 'rows-selected']]]);
     for (const [keyId] of setKeyCondition.mock.calls) expect(plugin.shortcuts[keyId]).toBeDefined();
   });
 

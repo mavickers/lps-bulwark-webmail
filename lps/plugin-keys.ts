@@ -21,9 +21,11 @@ export interface ParsedKey {
 
 export type KeyRefusal = 'unparsed' | 'reserved' | 'not-allowed' | 'taken';
 
-/** The states a key's condition can name. The key is the plugin's only in its state. */
-export const KEY_STATES = ['message-open'] as const;
+/** The states a key's condition can name. The key is the plugin's only in one of its states. */
+export const KEY_STATES = ['message-open', 'rows-selected'] as const;
 export type KeyState = (typeof KEY_STATES)[number];
+/** One state, or a list of which one must hold. Kept as the plugin gave it. */
+export type KeyCondition = KeyState | KeyState[];
 
 /** What registration decided for one plugin key; the help popup reads these. */
 export interface PluginKeyRecord {
@@ -33,8 +35,8 @@ export interface PluginKeyRecord {
   label: string;
   single: boolean;
   refused: KeyRefusal | null;
-  /** The state the key is limited to; null for a key that takes its letter in every state. */
-  condition: KeyState | null;
+  /** The state or states the key is limited to; null for a key that takes its letter in every state. */
+  condition: KeyCondition | null;
   combo: ParsedKey | null;
 }
 
@@ -55,9 +57,11 @@ interface DeclaredKey {
 // By plugin id and shortcut id: a plugin that loads twice records once.
 const records = new Map<string, PluginKeyRecord>();
 // Conditions set in a plugin's `activate`, which runs before its keys register; registration moves each to its record.
-const pendingConditions = new Map<string, { pluginId: string; state: KeyState }>();
+const pendingConditions = new Map<string, { pluginId: string; state: KeyCondition }>();
 // Whether each state holds now; the page that owns a state sets it.
-const stateNow: Record<KeyState, boolean> = { 'message-open': false };
+const stateNow: Record<KeyState, boolean> = { 'message-open': false, 'rows-selected': false };
+// A state that is worked out at the key press, because no page reports each of its changes.
+const stateChecks: Partial<Record<KeyState, () => boolean>> = {};
 
 /** One printable character, with or without Shift, that the vendor does not reserve. */
 export function isSingleKey(combo: ParsedKey | null, reserved: ReadonlySet<string>): boolean {
@@ -87,21 +91,30 @@ export function checkPluginKey(
   return accepted;
 }
 
-/** `lps.setKeyCondition`: limits one of the plugin's keys to a state. Throws on a name outside KEY_STATES. */
+/** `lps.setKeyCondition`: limits one of the plugin's keys to a state, or to a list of states. Throws on a name outside KEY_STATES. */
 export function setKeyCondition(pluginId: string, shortcutId: unknown, state: unknown): void {
   if (typeof shortcutId !== 'string' || shortcutId === '') throw new Error('lps.setKeyCondition: the key id must be a string');
-  if (!KEY_STATES.includes(state as KeyState)) throw new Error(`lps.setKeyCondition: unknown state "${String(state)}"`);
+  const states = Array.isArray(state) ? state : [state];
+  const unknown = states.findIndex((s) => !KEY_STATES.includes(s as KeyState));
+  if (unknown !== -1) throw new Error(`lps.setKeyCondition: unknown state "${String(states[unknown])}"`);
+  if (states.length === 0 || states.length !== new Set(states).size) throw new Error('lps.setKeyCondition: the list of states is empty or names a state twice');
 
   const id = `${pluginId}:${shortcutId}`;
   const record = records.get(id);
 
-  if (record) record.condition = state as KeyState;
-  else pendingConditions.set(id, { pluginId, state: state as KeyState });
+  if (record) record.condition = state as KeyCondition;
+  else pendingConditions.set(id, { pluginId, state: state as KeyCondition });
 }
 
 /** The page that owns a state reports whether it holds. */
 export function setKeyState(state: KeyState, holds: boolean): void {
   stateNow[state] = holds;
+}
+
+/** A state that is asked for at each key press; null takes the question back. */
+export function setKeyStateCheck(state: KeyState, check: (() => boolean) | null): void {
+  if (check) stateChecks[state] = check;
+  else delete stateChecks[state];
 }
 
 function sameKey(a: ParsedKey, b: ParsedKey): boolean {
@@ -125,7 +138,7 @@ function conditionFails(combo: ParsedKey): boolean {
   for (const record of records.values()) {
     if (record.refused || !record.condition || !record.combo || !sameKey(record.combo, combo)) continue;
 
-    return !stateNow[record.condition];
+    return ![record.condition].flat().some((state) => stateChecks[state]?.() ?? stateNow[state]);
   }
 
   return false;
