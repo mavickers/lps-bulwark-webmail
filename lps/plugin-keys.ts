@@ -2,7 +2,7 @@
 // context a plugin's handler gets. Called from lib/plugin-sandbox/shortcuts.ts,
 // which passes its own parsed key and reserved list, so neither is copied here.
 
-import { isEditableEventTarget, isKeyboardLayerOpen } from '@/lib/keyboard';
+import { isEditableEventTarget, isKeyboardLayerOpen, shortcutKey } from '@/lib/keyboard';
 import { idsFromSelectionKeys } from '@/lib/plugin-mail-hooks';
 import { pluginHasPermission } from '@/lib/plugin-sandbox/permissions';
 import { useEmailStore } from '@/stores/email-store';
@@ -62,9 +62,9 @@ const pendingConditions = new Map<string, { pluginId: string; state: KeyConditio
 const stateNow: Record<KeyState, boolean> = { 'message-open': false, 'rows-selected': false };
 // The vendor's Mail keys `g` then a letter (go to a folder), copied from hooks/use-keyboard-shortcuts.ts (GO_TO_KEYS, GO_TO_SEQUENCE_MS).
 // The second key stays with the app, or a plugin key on one of these letters would end the sequence.
-const GO_TO_LETTERS = new Set(['i', 's', 't', 'd', 'a']);
-const GO_TO_MS = 1500;
-let goKeyAt: number | null = null;
+export const GO_TO_LETTERS = new Set(['i', 's', 't', 'd', 'a']);
+export const GO_TO_MS = 1500;
+let goKey: { at: number } | null = null;
 // A state that is worked out at the key press, because no page reports each of its changes.
 const stateChecks: Partial<Record<KeyState, () => boolean>> = {};
 
@@ -169,20 +169,26 @@ export function areSingleKeysOn(): boolean {
   return useSettingsStore.getState().singleKeyShortcuts !== false;
 }
 
-// Notes a plain `g` outside a text field. The key after it ends the wait, after the plugin keys have looked at it.
+// Follows the vendor's wait after a plain `g`: started, started again and ended by the same keys. The key that ends it is still seen by the plugin keys.
 function noteGoKey(e: KeyboardEvent): void {
-  if (e.key === 'Shift' || e.repeat) return;
+  // The vendor does nothing with these keys, so its wait goes on.
+  if (isEditableEventTarget(e) || isKeyboardLayerOpen() || e.ctrlKey || e.metaKey || e.altKey) return;
 
-  const starts = e.key === 'g' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditableEventTarget(e) && !isKeyboardLayerOpen();
+  const seen = goKey;
 
-  if (starts) goKeyAt = Date.now();
-  else if (goKeyAt !== null) setTimeout(() => { goKeyAt = null; }, 0);
+  if (shortcutKey(e) === 'g' && !e.shiftKey && hasGoToKeys()) goKey = { at: Date.now() };
+  else if (seen) setTimeout(() => { if (goKey === seen) goKey = null; }, 0);
+}
+
+// The vendor has the sequence only in the layout with the search bar on top.
+function hasGoToKeys(): boolean {
+  return useSettingsStore.getState().interfaceLayout === 'mountain-view';
 }
 
 if (typeof window !== 'undefined') window.addEventListener('keydown', noteGoKey, true);
 
 function isGoToLetter(combo: ParsedKey): boolean {
-  if (goKeyAt === null || Date.now() - goKeyAt > GO_TO_MS) return false;
+  if (goKey === null || Date.now() - goKey.at > GO_TO_MS) return false;
 
   return !combo.shift && !combo.ctrl && !combo.alt && !combo.meta && GO_TO_LETTERS.has(combo.key);
 }

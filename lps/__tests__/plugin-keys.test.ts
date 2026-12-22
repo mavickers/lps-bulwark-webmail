@@ -9,7 +9,7 @@ import { useSettingsStore } from '@/stores/settings-store';
 import { useEmailStore } from '@/stores/email-store';
 import { usePluginStore } from '@/stores/plugin-store';
 import type { InstalledPlugin } from '@/lib/plugin-types';
-import { pluginKeyRecords, setKeyCondition, setKeyState, setKeyStateCheck } from '@/lps/plugin-keys';
+import { GO_TO_LETTERS, GO_TO_MS, pluginKeyRecords, setKeyCondition, setKeyState, setKeyStateCheck } from '@/lps/plugin-keys';
 
 function instance(pluginId: string) {
   return { pluginId, invokeHook: vi.fn(async () => undefined) } as unknown as SandboxInstance & { invokeHook: ReturnType<typeof vi.fn> };
@@ -290,8 +290,10 @@ describe('the second key of g then a letter', () => {
   beforeEach(() => {
     plugin = instance('go');
     disposers.push(registerShortcuts(plugin, [{ id: 'tag', keys: 't', label: 'Tag' }, { id: 'up', keys: 'u', label: 'Up' }]));
+    useSettingsStore.setState({ interfaceLayout: 'mountain-view' });
   });
   afterEach(async () => {
+    useSettingsStore.setState({ interfaceLayout: 'default' });
     vi.useRealTimers();
     key('x');
     await later();
@@ -320,33 +322,79 @@ describe('the second key of g then a letter', () => {
     expect(key('t').defaultPrevented).toBe(true);
   });
 
-  it('is the plugin\'s again 1.5 seconds after g', () => {
+  it('stays with the app until 1.5 seconds after g, and is the plugin\'s after', () => {
     vi.useFakeTimers();
     key('g');
-    vi.advanceTimersByTime(1501);
+    vi.advanceTimersByTime(1499);
+    expect(key('t').defaultPrevented).toBe(false);
 
+    key('g');
+    vi.advanceTimersByTime(1501);
     expect(key('t').defaultPrevented).toBe(true);
   });
 
-  it('does not count a g typed in a text field, with a modifier, or held', async () => {
+  it('does not count a g typed in a text field, with Ctrl, Alt or the command key, or in another layout', async () => {
     const field = document.createElement('input');
     document.body.appendChild(field);
 
     key('g', {}, field);
     expect(key('t').defaultPrevented).toBe(true);
+    for (const modifier of ['ctrlKey', 'altKey', 'metaKey']) {
+      await later();
+      key('g', { [modifier]: true });
+      expect(key('t').defaultPrevented).toBe(true);
+    }
     await later();
-    key('g', { ctrlKey: true });
+    useSettingsStore.setState({ interfaceLayout: 'default' });
+    key('g');
     expect(key('t').defaultPrevented).toBe(true);
-    await later();
+  });
+
+  it('counts a g with Caps Lock on, in another keyboard layout, and held: the wait starts again', () => {
+    key('G');
+    expect(key('t').defaultPrevented).toBe(false);
+    key('п', { code: 'KeyG' });
+    expect(key('t').defaultPrevented).toBe(false);
+
+    vi.useFakeTimers();
+    key('g');
+    vi.advanceTimersByTime(700);
     key('g', { repeat: true });
+    vi.advanceTimersByTime(900);
+    expect(key('t').defaultPrevented).toBe(false);
+  });
+
+  it('ends the wait with Shift, as the vendor does, and not with Ctrl or a key in a text field', async () => {
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+
+    key('g');
+    key('Shift', { shiftKey: true });
+    await later();
     expect(key('t').defaultPrevented).toBe(true);
+
+    await later();
+    key('g');
+    key('Control', { ctrlKey: true });
+    key('x', {}, field);
+    await later();
+    expect(key('t').defaultPrevented).toBe(false);
+  });
+
+  it('keeps a new g when the key before it has not ended the old wait yet', async () => {
+    key('g');
+    key('i');
+    key('g');
+    await later();
+
+    expect(key('t').defaultPrevented).toBe(false);
   });
 
   it('copies the vendor\'s letters and wait', () => {
     const source = readFileSync(path.resolve(__dirname, '../../hooks/use-keyboard-shortcuts.ts'), 'utf8');
 
-    expect(source).toContain('const GO_TO_SEQUENCE_MS = 1500;');
-    expect(source.match(/const GO_TO_KEYS: Record<string, GoToMailboxTarget> = \{([^}]*)\}/)?.[1].match(/\b[a-z](?=:)/g)).toEqual(['i', 's', 't', 'd', 'a']);
+    expect(source).toContain(`const GO_TO_SEQUENCE_MS = ${GO_TO_MS};`);
+    expect(source.match(/const GO_TO_KEYS: Record<string, GoToMailboxTarget> = \{([^}]*)\}/)?.[1].match(/\b[a-z](?=:)/g)).toEqual([...GO_TO_LETTERS]);
   });
 });
 
