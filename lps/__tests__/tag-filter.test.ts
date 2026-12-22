@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { InstalledPlugin } from '@/lib/plugin-types';
 import { usePluginStore } from '@/stores/plugin-store';
-import { useSettingsStore } from '@/stores/settings-store';
 import { BEGINS_WITH_KEY, TAG_PLUGIN, tagFilterMatches } from '@/lps/tag-filter';
 
 const manifest = createRequire(import.meta.url)(path.resolve(__dirname, '../plugins/lps-mail-tags/manifest.json'));
@@ -19,7 +18,6 @@ function install(over: Partial<InstalledPlugin> = {}): void {
 describe('the filter of the tag menu', () => {
   beforeEach(() => {
     usePluginStore.setState({ plugins: [] });
-    useSettingsStore.setState({ nestedTags: false });
   });
 
   it('is the vendor\'s "contains" without the plugin', () => {
@@ -36,17 +34,30 @@ describe('the filter of the tag menu', () => {
     expect(tagFilterMatches('Family', 'amily')).toBe(false);
   });
 
-  it('keeps a nested tag when the whole name or one of its levels begins with the text, with nested tags on', () => {
+  it('keeps a name when a later word of it begins with the text', () => {
     install();
-    useSettingsStore.setState({ nestedTags: true });
+
+    expect(tagFilterMatches('Old Clients', 'cli')).toBe(true);
+    expect(tagFilterMatches('Old Clients', 'old c')).toBe(true);
+    expect(tagFilterMatches('taxes', 'tax')).toBe(true);
+    expect(tagFilterMatches('taxes-done', 'tax')).toBe(true);
+    expect(tagFilterMatches('taxes-done', 'do')).toBe(true);
+    expect(tagFilterMatches('taxes-done', 'one')).toBe(false);
+    expect(tagFilterMatches('Old Clients', 'lients')).toBe(false);
+    expect(tagFilterMatches('anna banana', 'na')).toBe(false);
+    expect(tagFilterMatches('Été Écoles', 'éc')).toBe(true);
+    expect(tagFilterMatches('Année', 'e')).toBe(false);
+    expect(tagFilterMatches('2024 tax', '20')).toBe(true);
+    expect(tagFilterMatches('a2024', '20')).toBe(false);
+  });
+
+  it('keeps a nested tag when the whole name or one of its levels begins with the text', () => {
+    install();
 
     expect(tagFilterMatches('Work/Family', 'f')).toBe(true);
     expect(tagFilterMatches('Work/Family', 'w')).toBe(true);
     expect(tagFilterMatches('Work/Family', 'work/f')).toBe(true);
     expect(tagFilterMatches('Work/Offers', 'f')).toBe(false);
-
-    useSettingsStore.setState({ nestedTags: false });
-    expect(tagFilterMatches('Work/Family', 'f')).toBe(false);
   });
 
   it('is "contains" with the setting off, with the plugin off, and with a stored value that is not true or false', () => {
