@@ -383,6 +383,12 @@ describe('lps.openTagMenu', () => {
       await expect(call('lps.openTagMenu')).resolves.toBe(false);
       toolbar(`<div inert>${listButton}</div>`);
       await expect(call('lps.openTagMenu')).resolves.toBe(false);
+      // Behind an inline app the Mail card is not displayed.
+      toolbar(`<div style="display: none">${listButton}</div>`);
+      await expect(call('lps.openTagMenu')).resolves.toBe(false);
+      // A tag button inside an open menu, and a button that only holds the icon deeper inside.
+      toolbar(`<div role="menu">${listButton}</div><button id="deep" aria-haspopup="menu"><span>${tagIcon}</span></button>`);
+      await expect(call('lps.openTagMenu')).resolves.toBe(false);
       expect(clicked).not.toHaveBeenCalled();
     });
 
@@ -438,6 +444,24 @@ describe('lps.openTagMenu', () => {
       button.focus();
 
       expect(document.activeElement?.id).toBe('row');
+    });
+
+    it('ends the wait for the reader\'s menu when the shown message is closed', async () => {
+      toolbar('<button id="row"></button>' + item(6, '<button id="tag" aria-haspopup="menu"></button>'));
+      const button = document.getElementById('tag')!;
+      button.addEventListener('click', () => button.setAttribute('aria-expanded', 'true'));
+      list(true, () => undefined);
+      document.getElementById('row')!.focus();
+
+      await call('lps.openTagMenu');
+      await tick0();
+      leave();
+      list(false, () => undefined);
+      button.setAttribute('aria-expanded', 'false');
+      await tick0();
+      button.focus();
+
+      expect(document.activeElement?.id).toBe('tag');
     });
   });
 

@@ -319,9 +319,11 @@ function readerTagButton(): HTMLButtonElement | undefined {
 }
 
 // The tag button of the list toolbar in the layout "search bar on top" has no name either: it is the menu button with the tag icon
-// that is not a row's hover button and not the reader's. With a message open the list is laid out with no width and inert.
+// that is not a row's hover button and not the reader's. With a message open the list is laid out with no width and inert;
+// behind an inline app it is not displayed.
 function listTagButton(): HTMLButtonElement | undefined {
   return Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')).find((el) => !el.disabled
+    && el.getClientRects().length > 0
     && !!el.querySelector(':scope > svg.tabler-icon-tag')
     && !el.matches('[data-testid="hover-action-tag"]')
     && !el.closest('[data-overflow-item], [inert], [role="menu"]'));
