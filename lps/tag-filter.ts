@@ -1,5 +1,5 @@
 // The test of the filter field in the tag menu (components/email/tag-picker.tsx). The vendor's test is "contains";
-// the setting of the plugin lps-mail-tags makes it "begins with". While that plugin is on, Enter in the field picks the only match.
+// the setting of the plugin lps-mail-tags makes it "begins with". While that plugin is on, the only match is marked and Enter in the field picks it.
 import { effectiveSettings } from '@/lib/plugin-settings';
 import { usePluginStore } from '@/stores/plugin-store';
 import { usePolicyStore } from '@/stores/policy-store';
@@ -7,6 +7,14 @@ import { usePolicyStore } from '@/stores/policy-store';
 /** The plugin that holds the setting, and the setting's key in its manifest. */
 export const TAG_PLUGIN = 'lps-mail-tags';
 export const BEGINS_WITH_KEY = 'filterBeginsWith';
+
+const PLUGIN_ON = 'data-lps-mail-tags';
+/** The single row that the filter leaves: the field holds text, and the list after it has one row. A row of the unfiltered list has a wrapper of its own and never matches. */
+export const ONLY_MATCH = `html[${PLUGIN_ON}] [role="menu"] div:has(> svg + input[type="text"]:not(:placeholder-shown)) + div > [role="menuitemcheckbox"]:only-child`;
+const ONLY_MATCH_RULES = `
+${ONLY_MATCH} { --lps-mark: #1a73e8; background-color: var(--color-muted); box-shadow: inset 3px 0 0 var(--lps-mark); }
+.dark ${ONLY_MATCH} { --lps-mark: #8ab4f8; }
+`;
 
 // Read from the stores at each use, not through a call of the plugin: the store has the value before the plugin's frame starts.
 function tagPlugin() {
@@ -68,4 +76,19 @@ function pickOnlyMatch(e: KeyboardEvent): void {
   if (field.isConnected) field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
 }
 
-if (typeof window !== 'undefined') window.addEventListener('keydown', pickOnlyMatch, true);
+// The mark of the only match, as the mark of a row under the arrow keys (lps/plugin-api.ts). The rules apply while <html> carries the attribute.
+function showOnlyMatch(): void {
+  document.documentElement.toggleAttribute(PLUGIN_ON, !!tagPlugin());
+}
+
+if (typeof window !== 'undefined') {
+  const style = document.createElement('style');
+
+  style.id = 'lps-tag-filter';
+  style.textContent = ONLY_MATCH_RULES;
+  document.head.appendChild(style);
+  usePluginStore.subscribe(showOnlyMatch);
+  usePolicyStore.subscribe(showOnlyMatch);
+  showOnlyMatch();
+  window.addEventListener('keydown', pickOnlyMatch, true);
+}

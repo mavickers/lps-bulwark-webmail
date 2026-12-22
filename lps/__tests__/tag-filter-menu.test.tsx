@@ -10,6 +10,7 @@ import type { InstalledPlugin } from '@/lib/plugin-types';
 import { usePluginStore } from '@/stores/plugin-store';
 import { usePolicyStore } from '@/stores/policy-store';
 import { useSettingsStore, type KeywordDefinition } from '@/stores/settings-store';
+import { ONLY_MATCH } from '@/lps/tag-filter';
 
 const manifest = createRequire(import.meta.url)(path.resolve(__dirname, '../plugins/lps-mail-tags/manifest.json'));
 const NAMES = ['Taxes', 'Taxes-done', 'Offers', 'Family', 'Old Clients', 'Bank', 'Car', 'House', 'School', 'Travel', 'Work'];
@@ -75,6 +76,26 @@ describe('the tag menu with the plugin lps-mail-tags', () => {
     expect(enter(field)).toBe(false);
     expect(onToggle).toHaveBeenCalledExactlyOnceWith('family');
     expect(escapes).toHaveBeenCalledOnce();
+  });
+
+  it('marks the only match, and no row with two matches, with no text, with spaces only or with the plugin off', () => {
+    const marked = () => Array.from(document.querySelectorAll(ONLY_MATCH)).map((row) => row.textContent);
+
+    expect(document.getElementById('lps-tag-filter')?.textContent).toContain(ONLY_MATCH);
+    type('fam');
+    expect(marked()).toEqual(['Family']);
+
+    type('tax');
+    expect(marked()).toEqual([]);
+    type('');
+    expect(marked()).toEqual([]);
+    type('  ');
+    expect(marked()).toEqual([]);
+
+    type('fam');
+    plugins(false);
+    expect(shown()).toEqual(['Family']);
+    expect(marked()).toEqual([]);
   });
 
   it('does nothing on Enter with two matches, with none, with no text, with a modifier or while a character is composed', () => {
