@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SearchBox } from '@/components/search/search-box';
+import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
 import { useSearchHistoryStore } from '@/stores/search-history-store';
 import { registerMailGoTo, startTagSearch } from '@/lps/tag-search-box';
@@ -21,6 +22,11 @@ const onChange = vi.fn();
 const onSubmit = vi.fn();
 const onClear = vi.fn();
 const goTo = vi.fn();
+const advancedSearch = vi.fn(async () => undefined);
+const client = { id: 'client' };
+// What the list shows when the search runs: the text, the scope and the filter of the store at that moment.
+const allMail = () => advancedSearch.mock.calls.map(() => { const s = useEmailStore.getState(); return [s.searchQuery, s.searchMailboxId, s.searchFilters.pluginFilter]; });
+const ALL = ['', '', { pluginId: 'lps', label: 'All mail', filter: { minSize: 0 } }];
 let takeBack: () => void;
 
 // As the Mail page: the box shows the store's search, and a change of the box goes to the store.
@@ -51,8 +57,11 @@ beforeEach(() => {
   onSubmit.mockClear();
   onClear.mockClear();
   goTo.mockClear();
+  advancedSearch.mockClear();
+  useAuthStore.setState({ client: client as never });
   useSearchHistoryStore.setState({ recentSearches: [] });
-  useEmailStore.setState({ searchQuery: '', selectedKeyword: null });
+  useEmailStore.setState({ searchQuery: '', selectedKeyword: null, searchMailboxId: 'folder-1', advancedSearch: advancedSearch as never });
+  useEmailStore.getState().clearSearchFilters();
   takeBack = registerMailGoTo(goTo);
   render(<Box />);
 });
@@ -116,29 +125,31 @@ describe('tag: with nothing after it', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it('Enter empties the box, runs no search, and shows All Mail', () => {
+  it('Enter empties the box and lists every message, outside Spam and Trash', () => {
     act(() => { startTagSearch(); });
     enter();
 
     expect(field().value).toBe('');
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(goTo).not.toHaveBeenCalled();
+    expect(advancedSearch).not.toHaveBeenCalled();
 
     vi.advanceTimersByTime(50);
-    expect(goTo.mock.calls).toEqual([['all']]);
+    expect(advancedSearch).toHaveBeenCalledWith(client);
+    expect(allMail()).toEqual([ALL]);
+    expect(goTo).not.toHaveBeenCalled();
   });
 
-  it('Enter ends a search in force before All Mail shows', () => {
+  it('Enter ends a search in force before every message shows', () => {
     act(() => { useEmailStore.setState({ searchQuery: 'invoice' }); });
     act(() => { startTagSearch(); });
     enter();
 
     expect(onSubmit).not.toHaveBeenCalled();
     expect(onClear).toHaveBeenCalledTimes(1);
-    expect(goTo).not.toHaveBeenCalled();
+    expect(advancedSearch).not.toHaveBeenCalled();
 
     vi.advanceTimersByTime(50);
-    expect(goTo.mock.calls).toEqual([['all']]);
+    expect(allMail()).toEqual([ALL]);
   });
 
   it('Enter waits for a search that ends late, and opens nothing when it does not end', () => {
@@ -147,20 +158,20 @@ describe('tag: with nothing after it', () => {
     fireEvent.keyDown(field(), { key: 'Enter' });
 
     vi.advanceTimersByTime(500);
-    expect(goTo).not.toHaveBeenCalled();
+    expect(advancedSearch).not.toHaveBeenCalled();
 
     act(() => { useEmailStore.setState({ searchQuery: '' }); });
     vi.advanceTimersByTime(50);
-    expect(goTo.mock.calls).toEqual([['all']]);
+    expect(allMail()).toEqual([ALL]);
 
-    goTo.mockClear();
+    advancedSearch.mockClear();
     act(() => { useEmailStore.setState({ searchQuery: 'invoice' }); });
     act(() => { startTagSearch(); });
     fireEvent.keyDown(field(), { key: 'Enter' });
     vi.advanceTimersByTime(5000);
     act(() => { useEmailStore.setState({ searchQuery: '' }); });
     vi.advanceTimersByTime(5000);
-    expect(goTo).not.toHaveBeenCalled();
+    expect(advancedSearch).not.toHaveBeenCalled();
   });
 
   it('Enter on a highlighted row of the suggestion list is left to the list', () => {
@@ -170,7 +181,7 @@ describe('tag: with nothing after it', () => {
     vi.advanceTimersByTime(100);
 
     expect(field().value).toBe('tag:');
-    expect(goTo).not.toHaveBeenCalled();
+    expect(advancedSearch).not.toHaveBeenCalled();
   });
 
   it('stays when the focus moves into the suggestion list', () => {
@@ -204,6 +215,6 @@ describe('tag: with nothing after it', () => {
     enter();
     expect(onSubmit).toHaveBeenCalledWith('tag: work');
     vi.advanceTimersByTime(50);
-    expect(goTo).not.toHaveBeenCalled();
+    expect(advancedSearch).not.toHaveBeenCalled();
   });
 });

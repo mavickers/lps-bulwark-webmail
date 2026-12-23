@@ -1,15 +1,19 @@
 // The search box side of `tag:{tag}`: the key `g` then `t` leaves `tag:` in the box, and a `tag:` with nothing after it never becomes a search.
 // The vendor's box (components/search/search-box.tsx) keeps its text in a state of its own and has no call that sets it,
 // so the text is set as typing sets it: the value, then an `input` event.
+import { DEFAULT_SEARCH_FILTERS } from '@/lib/jmap/search-utils';
+import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
 
-type GoTo = (target: 'inbox' | 'all') => void;
+type GoTo = (target: 'inbox') => void;
 
 const FIELD = '[data-search-input]';
 const START = 'tag:';
-// After Enter the vendor's form ends the search in force. The page's go-to reads the search from its last drawing,
-// so it must have drawn the ended search before it opens a folder, or the old search runs again in that folder.
+// After Enter the vendor's form ends the search in force, and the page draws that; a search started before would be ended with it.
 const AFTER_SUBMIT_MS = 50;
+// Bulwark has no view of every message, and its "All Mail" is one folder. Every message has a size, so this condition holds for each;
+// the store's offline search knows it too. The chip under the box carries the label and ends the list.
+const ALL_MAIL = { pluginId: 'lps', label: 'All mail', filter: { minSize: 0 } };
 const SEARCH_END_WAIT_MS = 2000;
 
 let goTo: GoTo | null = null;
@@ -49,6 +53,18 @@ function afterSearchEnded(then: () => void): void {
   const giveUp = setTimeout(stop, SEARCH_END_WAIT_MS);
 }
 
+// Every message of all folders except Spam and Trash, as a search with one condition that each message meets (the vendor's `search.run` does the same with a plugin's filter).
+function showAllMail(): void {
+  const { client } = useAuthStore.getState();
+  if (!client) return;
+
+  const mail = useEmailStore.getState();
+  mail.setSearchQuery('');
+  mail.setSearchMailboxId('');
+  mail.setSearchFilters({ ...DEFAULT_SEARCH_FILTERS, pluginFilter: ALL_MAIL });
+  void mail.advancedSearch(client).catch(() => {});
+}
+
 function loneTagField(target: EventTarget | null): HTMLInputElement | null {
   if (!(target instanceof HTMLInputElement) || !target.matches(FIELD)) return null;
 
@@ -82,7 +98,7 @@ function onFocusOut(e: FocusEvent): void {
   setText(field, useEmailStore.getState().searchQuery ?? '');
 }
 
-// Enter on `tag:` alone, as Gmail: the box is emptied, the vendor's form ends a search in force, and All Mail shows.
+// Enter on `tag:` alone, as Gmail: the box is emptied, the vendor's form ends a search in force, and every message shows.
 function onEnter(e: KeyboardEvent): void {
   if (e.key !== 'Enter' || e.isComposing || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
 
@@ -92,7 +108,7 @@ function onEnter(e: KeyboardEvent): void {
 
   setText(field, '');
   // After this event: the form's submit, which ends a search in force, comes with it.
-  setTimeout(() => afterSearchEnded(() => goTo?.('all')), 0);
+  setTimeout(() => afterSearchEnded(showAllMail), 0);
 }
 
 // On the document, in the capture phase: before the handlers that React runs from its root.
