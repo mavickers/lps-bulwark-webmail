@@ -1,5 +1,6 @@
 "use client";
 
+import { reloadAfterTagDrop } from '@/lps/tag-click';
 import { useCallback, useState, DragEvent } from "react";
 import { useEmailStore } from "@/stores/email-store";
 import { emailWriteSource } from "@/stores/email/routing";
@@ -114,7 +115,7 @@ export function useTagDrop({ tagId, onSuccess, onError }: UseTagDropOptions): Us
       void dragDropHooks.onTagDrop.emit({ emailIds: tagged, keyword: `$label:${tagId}` });
 
       // Refresh the email list
-      await fetchEmails(client, useEmailStore.getState().selectedMailbox);
+      await reloadAfterTagDrop(client, fetchEmails); // lps: a search in force is run again, not replaced by the open folder
 
       // Refresh tag counts
       fetchTagCounts(client);

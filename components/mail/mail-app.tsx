@@ -127,6 +127,7 @@ import { useMinimisedComposerFlush } from "@/hooks/use-minimised-composer-flush"
 import { MailConversationSkeleton, MailSkeleton } from "@/components/boot-skeleton/mail-skeleton";
 import { useSkeletonLabels } from "@/components/boot-skeleton/use-skeleton-labels";
 import { registerMailGoTo, registerMailReader, registerMailRefresh } from "@/lps/plugin-api";
+import { sidebarTag, tagClick } from '@/lps/tag-click';
 import { useMailHistory } from "@/components/mail/use-mail-history";
 import { useReplyDrafts } from "@/components/mail/use-reply-drafts";
 import { MV_CONVERSATION_WAIT_MS, useReaderConversation } from "@/components/mail/use-reader-conversation";
@@ -1628,7 +1629,7 @@ export function MailApp({ linkSegments: routeSegments }: MailAppProps = {}) {
     onOpenSavedSearch: openSavedSearch,
     onManageSavedSearch: manageSavedSearch,
     onMailboxSelect: handleMailboxSelect,
-    onTagSelect: handleTagSelect,
+    onTagSelect: (id: string | null, account?: string | null) => tagClick(id, account, handleTagSelect, showListOnPhone), // lps: the tag's search in place of the tag view
     onMarkFolderRead: handleMarkFolderRead,
     onMarkFolderTreeRead: handleMarkFolderTreeRead,
     onMarkAllFoldersRead: handleMarkAllFoldersRead,
@@ -2051,7 +2052,7 @@ export function MailApp({ linkSegments: routeSegments }: MailAppProps = {}) {
           handleCompose, handleFolderDrawerChange, handleInlineApp, handleLogout, handleManageApps,
           heldSendView, inlineApp, isEmbedded, isMobile, isPushConnected, isResizing, mvShell,
           persistColumnWidths, quota, resetSidebarWidth, savedSearches, scheduledAccountScope,
-          scheduledTotalByAccount, selectedKeyword, selectedMailbox, setIsResizing, setShowShortcutsModal,
+          scheduledTotalByAccount, selectedKeyword: sidebarTag(selectedKeyword, searchQuery), selectedMailbox, setIsResizing, setShowShortcutsModal,
           setSidebarWidth, showCrossAll, showCrossStarred, showCrossUnread, sidebarCollapsed,
           sidebarContainerRef, sidebarHandlers, sidebarId, sidebarOpen, sidebarWidth, viewingAccountId,
         })}

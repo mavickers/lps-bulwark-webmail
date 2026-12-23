@@ -35,7 +35,7 @@ export function typedTagName(name: string): string {
 }
 
 // The ids of the tags with this name or id. A name with `-` and a name with a space in the same place are typed alike: both match.
-function idsFor(typed: string): string[] {
+function knownIds(typed: string): string[] {
   const wanted = typed.toLowerCase();
   const ids = new Map<string, string>();
 
@@ -43,8 +43,31 @@ function idsFor(typed: string): string[] {
     if (tag.id.toLowerCase() === wanted || typedTagName(tag.name) === wanted) ids.set(tag.id.toLowerCase(), tag.id);
   }
 
+  return [...ids.values()];
+}
+
+function idsFor(typed: string): string[] {
+  const ids = knownIds(typed);
+
   // No such tag: an id that no message has, so the search finds nothing (as Gmail). A keyword that nobody named is found by its id.
-  return ids.size > 0 ? [...ids.values()] : [wanted.replace(NOT_IN_KEYWORD, '_').slice(0, MAX_ID)];
+  return ids.length > 0 ? ids : [typed.toLowerCase().replace(NOT_IN_KEYWORD, '_').slice(0, MAX_ID)];
+}
+
+/** The id of the tag, when the text is one `tag:` word and nothing else, and the word names exactly one tag; else null. */
+export function onlyTag(raw: string): string | null {
+  const parts = raw.match(PART) ?? [];
+  const typed = parts.length === 1 ? TAG_WORD.exec(parts[0])?.[1] : undefined;
+  const ids = typed === undefined ? [] : knownIds(typed);
+
+  return ids.length === 1 ? ids[0] : null;
+}
+
+/** The `tag:` word that finds this tag alone: its name as it is typed, or its id when the name would find another tag too. */
+export function tagWord(id: string): string {
+  const tag = (source?.() ?? []).find((t) => t.id.toLowerCase() === id.toLowerCase());
+  const byName = tag ? `tag:${typedTagName(tag.name)}` : '';
+
+  return tag && onlyTag(byName)?.toLowerCase() === tag.id.toLowerCase() ? byName : `tag:${id}`;
 }
 
 function condition(typed: string): Record<string, string> {
