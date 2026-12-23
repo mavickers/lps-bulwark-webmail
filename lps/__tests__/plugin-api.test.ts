@@ -6,6 +6,10 @@ import { usePolicyStore } from '@/stores/policy-store';
 import { DEFAULT_POLICY } from '@/lib/admin/types';
 
 const refreshMailView = vi.fn(async () => undefined);
+const openNewComposerWindow = vi.fn((_account?: string | null) => true);
+vi.mock('@/lib/popout/open', () => ({ openNewComposerWindow: (account?: string | null) => openNewComposerWindow(account) }));
+const composerPopoutsAvailable = vi.fn(() => true);
+vi.mock('@/lib/popout/support', () => ({ composerPopoutsAvailable: () => composerPopoutsAvailable() }));
 vi.mock('@/lib/manual-mail-refresh', () => ({ refreshMailView: (...a: unknown[]) => refreshMailView(...(a as [])) }));
 
 import { LPS_PERMS, dispatchLps, registerMailReader, registerMailRefresh } from '@/lps/plugin-api';
@@ -46,7 +50,7 @@ beforeEach(() => {
 describe('lps plugin api, host half', () => {
   it('maps lps.refreshMail to email:read, and PERM_PER_METHOD has it', () => {
     expect(LPS_PERMS).toEqual({
-      'lps.closeMessage': 'email:read', 'lps.openTagMenu': 'email:read', 'lps.refreshMail': 'email:read', 'lps.setKeyCondition': 'ui:keyboard', 'lps.stepConversation': 'email:read', 'lps.stepMailList': 'email:read',
+      'lps.closeMessage': 'email:read', 'lps.openComposeWindow': 'ui:keyboard', 'lps.openTagMenu': 'email:read', 'lps.refreshMail': 'email:read', 'lps.setKeyCondition': 'ui:keyboard', 'lps.stepConversation': 'email:read', 'lps.stepMailList': 'email:read',
     });
     expect(PERM_PER_METHOD['lps.refreshMail']).toBe('email:read');
   });
@@ -127,6 +131,37 @@ describe('lps plugin api, host half', () => {
 
 const all = ['ui:keyboard', 'email:read'];
 const call = (method: string, ...args: unknown[]) => dispatchApiCall(plugin(all), method, args);
+
+describe('lps.openComposeWindow', () => {
+  beforeEach(() => {
+    openNewComposerWindow.mockReset().mockReturnValue(true);
+    composerPopoutsAvailable.mockReset().mockReturnValue(true);
+    useAuthStore.setState({ activeAccountId: 'acct-1' });
+  });
+
+  it('opens a new composer window for the active account and answers true', async () => {
+    await expect(call('lps.openComposeWindow')).resolves.toBe(true);
+    expect(openNewComposerWindow.mock.calls).toEqual([['acct-1']]);
+  });
+
+  it('answers false when a pop-up blocker refused the window', async () => {
+    openNewComposerWindow.mockReturnValue(false);
+
+    await expect(call('lps.openComposeWindow')).resolves.toBe(false);
+  });
+
+  it('opens nothing where the app offers no composer window', async () => {
+    composerPopoutsAvailable.mockReturnValue(false);
+
+    await expect(call('lps.openComposeWindow')).resolves.toBe(false);
+    expect(openNewComposerWindow).not.toHaveBeenCalled();
+  });
+
+  it('needs the permission ui:keyboard', async () => {
+    await expect(dispatchApiCall(plugin(['email:read']), 'lps.openComposeWindow', [])).rejects.toThrow();
+    expect(openNewComposerWindow).not.toHaveBeenCalled();
+  });
+});
 
 describe('lps.setKeyCondition', () => {
   it('records the condition under the calling plugin', async () => {

@@ -1,6 +1,7 @@
 /* global module */
 // Single Mail keys: "u" goes back to the list from an open message and refreshes the list otherwise, "n"/"p" step through the open conversation,
 // and "j"/"k" open the next or previous conversation while a message is open. "t" opens the tag menu of the open message, or of the ticked rows of the list.
+// "Shift+C" opens a new message in a window of its own.
 
 let api = null;
 
@@ -52,6 +53,17 @@ module.exports = {
     conversationPrevious: { keys: 'p', label: 'Previous message of the open conversation', handler: step('stepConversation', 'previous') },
     listNext: { keys: 'j', label: 'Next conversation, while a message is open', handler: step('stepMailList', 'next') },
     listPrevious: { keys: 'k', label: 'Previous conversation, while a message is open', handler: step('stepMailList', 'previous') },
+    composeWindow: {
+      keys: 'Shift+C',
+      label: 'New message in a window of its own',
+      handler(context) {
+        if (!applies(context)) return;
+
+        api.lps.openComposeWindow()
+          .then((opened) => (opened ? undefined : api.toast.error('The window for the new message could not be opened')))
+          .catch(() => {});
+      },
+    },
     tagMenu: {
       keys: 't',
       label: 'Tag menu of the open message, or of the ticked rows',

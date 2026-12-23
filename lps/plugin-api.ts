@@ -4,7 +4,10 @@ import type { Email } from '@/lib/jmap/types';
 import type { InstalledPlugin, Permission } from '@/lib/plugin-types';
 import { refreshMailView } from '@/lib/manual-mail-refresh';
 import { sessionClient } from '@/lib/plugin-sandbox/host-api-input';
+import { openNewComposerWindow } from '@/lib/popout/open';
+import { composerPopoutsAvailable } from '@/lib/popout/support';
 import { emailKeyFor } from '@/lib/thread-utils';
+import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
 import { setKeyCondition, setKeyState, setKeyStateCheck } from './plugin-keys';
 
@@ -67,6 +70,7 @@ let shownBefore = false;
 /** Method → permission of the plugin API group `lps`, joined into PERM_PER_METHOD. */
 export const LPS_PERMS: Readonly<Record<string, Permission | null>> = {
   'lps.closeMessage': 'email:read',
+  'lps.openComposeWindow': 'ui:keyboard',
   'lps.openTagMenu': 'email:read',
   'lps.refreshMail': 'email:read',
   'lps.setKeyCondition': 'ui:keyboard',
@@ -95,6 +99,8 @@ export async function dispatchLps(plugin: Pick<InstalledPlugin, 'id'>, method: s
   switch (method) {
     case 'lps.closeMessage':
       return closeMessage();
+    case 'lps.openComposeWindow':
+      return openComposeWindow();
     case 'lps.openTagMenu':
       return openTagMenu();
     case 'lps.refreshMail':
@@ -317,6 +323,13 @@ function closeMessage(): boolean {
   reader.close();
 
   return true;
+}
+
+/** `Shift+C`: a new message in a window of its own. Answers false where the app offers no such window, or a pop-up blocker refused it. */
+function openComposeWindow(): boolean {
+  if (!composerPopoutsAvailable()) return false;
+
+  return openNewComposerWindow(useAuthStore.getState().activeAccountId);
 }
 
 // In a narrow toolbar the button is in the ⋮ menu and not displayed: the key does nothing then.

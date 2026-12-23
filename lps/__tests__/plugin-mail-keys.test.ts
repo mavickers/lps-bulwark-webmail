@@ -13,8 +13,9 @@ const setKeyCondition = vi.fn();
 const stepConversation = vi.fn();
 const stepMailList = vi.fn();
 const openTagMenu = vi.fn();
+const openComposeWindow = vi.fn();
 const error = vi.fn();
-const lps = { closeMessage, openTagMenu, refreshMail, setKeyCondition, stepConversation, stepMailList };
+const lps = { closeMessage, openComposeWindow, openTagMenu, refreshMail, setKeyCondition, stepConversation, stepMailList };
 const context = (over: Record<string, unknown> = {}) => ({ layerOpen: false, path: '/', selectedEmailIds: [], openEmailId: null, ...over });
 const press = (ctx: unknown) => plugin.shortcuts.refresh.handler(ctx);
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -26,6 +27,7 @@ beforeEach(() => {
   stepConversation.mockReset().mockResolvedValue(undefined);
   stepMailList.mockReset().mockResolvedValue(undefined);
   openTagMenu.mockReset().mockResolvedValue(true);
+  openComposeWindow.mockReset().mockResolvedValue(true);
   error.mockReset();
   plugin.activate({ lps, toast: { error } });
 });
@@ -35,7 +37,7 @@ describe('plugin lps-mail-keys', () => {
     expect(manifest.id).toBe('lps-mail-keys');
     expect(manifest.permissions).toEqual(['ui:keyboard', 'email:read']);
     expect(Object.fromEntries(Object.entries(plugin.shortcuts).map(([id, sc]) => [id, (sc as { keys: string }).keys]))).toEqual({
-      refresh: 'u', conversationNext: 'n', conversationPrevious: 'p', listNext: 'j', listPrevious: 'k', tagMenu: 't',
+      refresh: 'u', conversationNext: 'n', conversationPrevious: 'p', listNext: 'j', listPrevious: 'k', composeWindow: 'Shift+C', tagMenu: 't',
     });
   });
 
@@ -81,6 +83,27 @@ describe('plugin lps-mail-keys', () => {
 
     expect(openTagMenu.mock.calls).toEqual([[]]);
     expect(error).not.toHaveBeenCalled();
+  });
+
+  it('Shift+C opens the compose window on Mail only, and not under a layer', async () => {
+    plugin.shortcuts.composeWindow.handler(context({ path: '/calendar' }));
+    plugin.shortcuts.composeWindow.handler(context({ layerOpen: true }));
+    plugin.shortcuts.composeWindow.handler(undefined);
+    expect(openComposeWindow).not.toHaveBeenCalled();
+
+    plugin.shortcuts.composeWindow.handler(context());
+    await settle();
+
+    expect(openComposeWindow.mock.calls).toEqual([[]]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('Shift+C shows an error notice when no window opened', async () => {
+    openComposeWindow.mockResolvedValue(false);
+    plugin.shortcuts.composeWindow.handler(context());
+    await settle();
+
+    expect(error).toHaveBeenCalledTimes(1);
   });
 
   it.each(['/', '/mail', '/mail/folder/inbox', '/en', '/en/', '/en/mail', '/zh-TW/mail/message/x'])('refreshes on %s', async (p) => {
