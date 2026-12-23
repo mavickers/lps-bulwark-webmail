@@ -1,3 +1,5 @@
+import { tagSearch } from "@/lps/tag-search";
+
 export interface SearchFilters {
   from: string;
   to: string;
@@ -223,6 +225,8 @@ export function splitSearchText(raw: string): string[] {
  * every message.
  */
 export function textConditions(raw: string, property: SearchTextProperty = "text"): Record<string, string>[] {
+  const tagged = property === "text" ? tagSearch(raw) : null; // lps: `tag:{tag}`
+  if (tagged) return [...tagged.conditions, ...(tagged.text ? textConditions(tagged.text) : [])];
   const parts = splitSearchText(raw);
   if (parts.length === 0) return [{ [property]: raw.trim() }];
   return parts.map((part) => ({ [property]: part }));

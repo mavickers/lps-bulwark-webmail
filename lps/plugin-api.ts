@@ -10,6 +10,7 @@ import { emailKeyFor } from '@/lib/thread-utils';
 import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
 import { setKeyCondition, setKeyState, setKeyStateCheck } from './plugin-keys';
+import './tag-search-source';
 
 type Direction = 'next' | 'previous';
 
