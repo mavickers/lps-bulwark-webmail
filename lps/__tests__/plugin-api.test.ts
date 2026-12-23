@@ -296,6 +296,7 @@ const p = () => call('lps.stepConversation', 'previous');
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe('lps.openTagMenu', () => {
+  const tick0 = tick;
   let leave: () => void = () => undefined;
   const show = (shown: boolean) => { leave = registerMailReader(shown, () => null, () => undefined, () => undefined); };
   const clicked = vi.fn();
@@ -333,6 +334,135 @@ describe('lps.openTagMenu', () => {
 
     await expect(call('lps.openTagMenu')).resolves.toBe(true);
     expect(clicked).not.toHaveBeenCalled();
+  });
+
+  describe('in the list', () => {
+    const tagIcon = '<svg class="tabler-icon tabler-icon-tag"></svg>';
+    const listButton = `<button id="list-tag" aria-haspopup="menu">${tagIcon}</button>`;
+    const others = `<div role="row"><button id="hover" data-testid="hover-action-tag" aria-haspopup="menu">${tagIcon}</button></div>`
+      + `<button id="more" aria-haspopup="menu"><svg class="tabler-icon tabler-icon-dots-vertical"></svg></button>`
+      + `<button id="plain">${tagIcon}</button>`
+      + item(6, `<button id="tag" aria-haspopup="menu">${tagIcon}</button>`);
+    const list = (shown: boolean, cursor: (() => void) | null) => { leave = registerMailReader(shown, () => null, () => undefined, () => undefined, cursor); };
+    const tick = (keys: string[]) => useEmailStore.setState({ selectedEmailKeys: new Set(keys) });
+
+    afterEach(() => tick([]));
+
+    it('clicks the tag button of the list toolbar while rows are ticked, and no other button with the icon', async () => {
+      toolbar(others + listButton);
+      list(false, () => undefined);
+      tick(['a']);
+
+      await expect(call('lps.openTagMenu')).resolves.toBe(true);
+      expect(clicked.mock.calls).toEqual([['list-tag']]);
+    });
+
+    it('does nothing with no row ticked, with a composer open, or outside the layout with a list cursor', async () => {
+      toolbar(others + listButton);
+      list(false, () => undefined);
+      await expect(call('lps.openTagMenu')).resolves.toBe(false);
+
+      // The page hands no cursor function over while a composer is open and in the other layout.
+      leave();
+      list(false, null);
+      tick(['a']);
+      await expect(call('lps.openTagMenu')).resolves.toBe(false);
+
+      leave();
+      await expect(call('lps.openTagMenu')).resolves.toBe(false);
+      expect(clicked).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when the toolbar has no tag button, a disabled one, or the list is inert', async () => {
+      list(false, () => undefined);
+      tick(['a']);
+
+      toolbar(others);
+      await expect(call('lps.openTagMenu')).resolves.toBe(false);
+      toolbar(`<button id="list-tag" aria-haspopup="menu" disabled>${tagIcon}</button>`);
+      await expect(call('lps.openTagMenu')).resolves.toBe(false);
+      toolbar(`<div inert>${listButton}</div>`);
+      await expect(call('lps.openTagMenu')).resolves.toBe(false);
+      // Behind an inline app the Mail card is not displayed.
+      toolbar(`<div style="display: none">${listButton}</div>`);
+      await expect(call('lps.openTagMenu')).resolves.toBe(false);
+      // A tag button inside an open menu, and a button that only holds the icon deeper inside.
+      toolbar(`<div role="menu">${listButton}</div><button id="deep" aria-haspopup="menu"><span>${tagIcon}</span></button>`);
+      await expect(call('lps.openTagMenu')).resolves.toBe(false);
+      expect(clicked).not.toHaveBeenCalled();
+    });
+
+    it('with a message open and rows ticked, clicks the reader button', async () => {
+      toolbar(others + listButton);
+      list(true, () => undefined);
+      tick(['a']);
+
+      await expect(call('lps.openTagMenu')).resolves.toBe(true);
+      expect(clicked.mock.calls).toEqual([['tag']]);
+    });
+
+    it('the key state rows-selected follows the ticked rows at each key press', async () => {
+      const keys = { pluginId: 'lps-mail-keys', invokeHook: vi.fn(async () => undefined) } as unknown as SandboxInstance;
+      const press = () => {
+        const e = new KeyboardEvent('keydown', { key: 't', bubbles: true, cancelable: true });
+        document.body.dispatchEvent(e);
+
+        return e.defaultPrevented;
+      };
+      usePolicyStore.setState({ policy: { ...DEFAULT_POLICY, features: { ...DEFAULT_POLICY.features, pluginSingleKeysEnabled: true } } });
+      await call('lps.setKeyCondition', 'tagMenu', ['message-open', 'rows-selected']);
+      const off = registerShortcuts(keys, [{ id: 'tagMenu', keys: 't', label: 'Tag' }]);
+      list(false, () => undefined);
+
+      try {
+        expect(press()).toBe(false);
+        tick(['a']);
+        expect(press()).toBe(true);
+        tick([]);
+        expect(press()).toBe(false);
+      } finally {
+        off();
+        usePolicyStore.setState({ policy: DEFAULT_POLICY });
+      }
+    });
+
+    it('keeps the wait for the menu through the list\'s renders, and ends it when a shown message is closed', async () => {
+      toolbar('<button id="row"></button>' + listButton);
+      const button = document.getElementById('list-tag')!;
+      button.addEventListener('click', () => button.setAttribute('aria-expanded', 'true'));
+      list(false, () => undefined);
+      tick(['a']);
+      document.getElementById('row')!.focus();
+
+      await call('lps.openTagMenu');
+      await tick0();
+      // The Mail page renders: it takes its hand-over back and gives a new one.
+      leave();
+      list(false, () => undefined);
+      button.setAttribute('aria-expanded', 'false');
+      await tick0();
+      button.focus();
+
+      expect(document.activeElement?.id).toBe('row');
+    });
+
+    it('ends the wait for the reader\'s menu when the shown message is closed', async () => {
+      toolbar('<button id="row"></button>' + item(6, '<button id="tag" aria-haspopup="menu"></button>'));
+      const button = document.getElementById('tag')!;
+      button.addEventListener('click', () => button.setAttribute('aria-expanded', 'true'));
+      list(true, () => undefined);
+      document.getElementById('row')!.focus();
+
+      await call('lps.openTagMenu');
+      await tick0();
+      leave();
+      list(false, () => undefined);
+      button.setAttribute('aria-expanded', 'false');
+      await tick0();
+      button.focus();
+
+      expect(document.activeElement?.id).toBe('tag');
+    });
   });
 
   describe('the focus when the menu opens', () => {

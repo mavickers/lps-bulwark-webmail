@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { registerShortcuts } from '@/lib/plugin-sandbox/shortcuts';
 import type { SandboxInstance } from '@/lib/plugin-sandbox/host-bridge';
 import { DEFAULT_POLICY } from '@/lib/admin/types';
@@ -7,7 +9,7 @@ import { useSettingsStore } from '@/stores/settings-store';
 import { useEmailStore } from '@/stores/email-store';
 import { usePluginStore } from '@/stores/plugin-store';
 import type { InstalledPlugin } from '@/lib/plugin-types';
-import { pluginKeyRecords, setKeyCondition, setKeyState } from '@/lps/plugin-keys';
+import { GO_TO_LETTERS, GO_TO_MS, pluginKeyRecords, setKeyCondition, setKeyState, setKeyStateCheck } from '@/lps/plugin-keys';
 
 function instance(pluginId: string) {
   return { pluginId, invokeHook: vi.fn(async () => undefined) } as unknown as SandboxInstance & { invokeHook: ReturnType<typeof vi.fn> };
@@ -40,6 +42,8 @@ beforeEach(() => {
 afterEach(() => {
   while (disposers.length) disposers.pop()!();
   setKeyState('message-open', false);
+  setKeyState('rows-selected', false);
+  setKeyStateCheck('rows-selected', null);
   document.body.innerHTML = '';
 });
 
@@ -273,6 +277,127 @@ describe('single keys for plugins', () => {
   });
 });
 
+describe('the second key of g then a letter', () => {
+  const key = (k: string, init: KeyboardEventInit = {}, target: EventTarget = document.body) => {
+    const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(e);
+
+    return e;
+  };
+  const later = () => new Promise((r) => setTimeout(r, 0));
+  let plugin: ReturnType<typeof instance>;
+
+  beforeEach(() => {
+    plugin = instance('go');
+    disposers.push(registerShortcuts(plugin, [{ id: 'tag', keys: 't', label: 'Tag' }, { id: 'up', keys: 'u', label: 'Up' }]));
+    useSettingsStore.setState({ interfaceLayout: 'mountain-view' });
+  });
+  afterEach(async () => {
+    useSettingsStore.setState({ interfaceLayout: 'default' });
+    vi.useRealTimers();
+    key('x');
+    await later();
+  });
+
+  it('stays with the app after g, once', async () => {
+    key('g');
+    expect(key('t').defaultPrevented).toBe(false);
+    expect(plugin.invokeHook).not.toHaveBeenCalled();
+
+    await later();
+    expect(key('t').defaultPrevented).toBe(true);
+  });
+
+  it('is the plugin\'s when another key came between, when the letter is none of the vendor\'s, or with Shift', async () => {
+    key('g');
+    key('x');
+    await later();
+    expect(key('t').defaultPrevented).toBe(true);
+
+    key('g');
+    expect(key('u').defaultPrevented).toBe(true);
+    await later();
+
+    key('g', { shiftKey: true });
+    expect(key('t').defaultPrevented).toBe(true);
+  });
+
+  it('stays with the app until 1.5 seconds after g, and is the plugin\'s after', () => {
+    vi.useFakeTimers();
+    key('g');
+    vi.advanceTimersByTime(1499);
+    expect(key('t').defaultPrevented).toBe(false);
+
+    key('g');
+    vi.advanceTimersByTime(1501);
+    expect(key('t').defaultPrevented).toBe(true);
+  });
+
+  it('does not count a g typed in a text field, with Ctrl, Alt or the command key, or in another layout', async () => {
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+
+    key('g', {}, field);
+    expect(key('t').defaultPrevented).toBe(true);
+    for (const modifier of ['ctrlKey', 'altKey', 'metaKey']) {
+      await later();
+      key('g', { [modifier]: true });
+      expect(key('t').defaultPrevented).toBe(true);
+    }
+    await later();
+    useSettingsStore.setState({ interfaceLayout: 'default' });
+    key('g');
+    expect(key('t').defaultPrevented).toBe(true);
+  });
+
+  it('counts a g with Caps Lock on, in another keyboard layout, and held: the wait starts again', () => {
+    key('G');
+    expect(key('t').defaultPrevented).toBe(false);
+    key('п', { code: 'KeyG' });
+    expect(key('t').defaultPrevented).toBe(false);
+
+    vi.useFakeTimers();
+    key('g');
+    vi.advanceTimersByTime(700);
+    key('g', { repeat: true });
+    vi.advanceTimersByTime(900);
+    expect(key('t').defaultPrevented).toBe(false);
+  });
+
+  it('ends the wait with Shift, as the vendor does, and not with Ctrl or a key in a text field', async () => {
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+
+    key('g');
+    key('Shift', { shiftKey: true });
+    await later();
+    expect(key('t').defaultPrevented).toBe(true);
+
+    await later();
+    key('g');
+    key('Control', { ctrlKey: true });
+    key('x', {}, field);
+    await later();
+    expect(key('t').defaultPrevented).toBe(false);
+  });
+
+  it('keeps a new g when the key before it has not ended the old wait yet', async () => {
+    key('g');
+    key('i');
+    key('g');
+    await later();
+
+    expect(key('t').defaultPrevented).toBe(false);
+  });
+
+  it('copies the vendor\'s letters and wait', () => {
+    const source = readFileSync(path.resolve(__dirname, '../../hooks/use-keyboard-shortcuts.ts'), 'utf8');
+
+    expect(source).toContain(`const GO_TO_SEQUENCE_MS = ${GO_TO_MS};`);
+    expect(source.match(/const GO_TO_KEYS: Record<string, GoToMailboxTarget> = \{([^}]*)\}/)?.[1].match(/\b[a-z](?=:)/g)).toEqual([...GO_TO_LETTERS]);
+  });
+});
+
 describe('a condition on a plugin key', () => {
   it('leaves the key to the app outside its state and takes it inside', () => {
     const plugin = instance('cond');
@@ -290,6 +415,48 @@ describe('a condition on a plugin key', () => {
 
     expect(plugin.invokeHook).toHaveBeenCalledTimes(1);
     expect(inside.defaultPrevented).toBe(true);
+  });
+
+  it('takes a key with a list of states while one of them holds', () => {
+    const plugin = instance('cond');
+    setKeyCondition('cond', 'tag', ['message-open', 'rows-selected']);
+    disposers.push(registerShortcuts(plugin, [{ id: 'tag', keys: 't', label: 'Tag' }]));
+
+    expect(press('t').defaultPrevented).toBe(false);
+    expect(record('cond', 'tag')?.condition).toEqual(['message-open', 'rows-selected']);
+
+    setKeyState('rows-selected', true);
+    expect(press('t').defaultPrevented).toBe(true);
+
+    setKeyState('rows-selected', false);
+    setKeyState('message-open', true);
+    expect(press('t').defaultPrevented).toBe(true);
+    expect(plugin.invokeHook).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks a state with a check at each key press', () => {
+    const plugin = instance('cond');
+    let ticked = false;
+    setKeyCondition('cond', 'tag', ['rows-selected']);
+    setKeyStateCheck('rows-selected', () => ticked);
+    disposers.push(registerShortcuts(plugin, [{ id: 'tag', keys: 't', label: 'Tag' }]));
+
+    expect(press('t').defaultPrevented).toBe(false);
+    ticked = true;
+    expect(press('t').defaultPrevented).toBe(true);
+    ticked = false;
+    expect(press('t').defaultPrevented).toBe(false);
+
+    // Without the check the reported value counts again.
+    setKeyStateCheck('rows-selected', null);
+    setKeyState('rows-selected', true);
+    expect(press('t').defaultPrevented).toBe(true);
+  });
+
+  it('refuses a list that is empty, repeats a state or names an unknown one', () => {
+    expect(() => setKeyCondition('cond', 'down', [])).toThrow('empty or names a state twice');
+    expect(() => setKeyCondition('cond', 'down', ['message-open', 'message-open'])).toThrow('empty or names a state twice');
+    expect(() => setKeyCondition('cond', 'down', ['message-open', 'nowhere'])).toThrow('unknown state "nowhere"');
   });
 
   it('does not touch a key of the same plugin without a condition', () => {

@@ -1,0 +1,18 @@
+{
+  "id": "lps-mail-tags",
+  "name": "Mail tags",
+  "version": "1.0.0",
+  "author": "lps",
+  "description": "The owner's settings of the tag menu: the filter field keeps only the tags whose name begins with the typed text.",
+  "type": "hook",
+  "permissions": [],
+  "entrypoint": "index.js",
+  "settingsSchema": {
+    "filterBeginsWith": {
+      "type": "boolean",
+      "label": "Tag filter: begins with",
+      "description": "The filter of the tag menu keeps only the tags whose name begins with the typed text. When off, it keeps every tag that contains the text.",
+      "default": true
+    }
+  }
+}

@@ -5,7 +5,7 @@ import { refreshMailView } from '@/lib/manual-mail-refresh';
 import { sessionClient } from '@/lib/plugin-sandbox/host-api-input';
 import { emailKeyFor } from '@/lib/thread-utils';
 import { useEmailStore } from '@/stores/email-store';
-import { setKeyCondition, setKeyState } from './plugin-keys';
+import { setKeyCondition, setKeyState, setKeyStateCheck } from './plugin-keys';
 
 type Direction = 'next' | 'previous';
 
@@ -60,6 +60,8 @@ let focusNewer = false;
 // Ends the wait for the tag menu that `t` opened last.
 let tagMenuWait: (() => void) | null = null;
 let tagMenuEnds = false;
+// Whether the last hand-over of the Mail page showed a message. Kept apart from `reader`, which each render takes back first.
+let shownBefore = false;
 
 /** Method → permission of the plugin API group `lps`, joined into PERM_PER_METHOD. */
 export const LPS_PERMS: Readonly<Record<string, Permission | null>> = {
@@ -311,12 +313,31 @@ function closeMessage(): boolean {
   return true;
 }
 
-/** `t` with a message open: clicks the tag button of the reader toolbar. Answers whether the button was on the toolbar. */
-function openTagMenu(): boolean {
-  if (!reader?.shown) return false;
+// In a narrow toolbar the button is in the ⋮ menu and not displayed: the key does nothing then.
+function readerTagButton(): HTMLButtonElement | undefined {
+  return Array.from(document.querySelectorAll<HTMLButtonElement>(TAG_BUTTON)).find((el) => !el.disabled && el.getClientRects().length > 0);
+}
 
-  // In a narrow toolbar the button is in the ⋮ menu and not displayed: the key does nothing then.
-  const button = Array.from(document.querySelectorAll<HTMLButtonElement>(TAG_BUTTON)).find((el) => !el.disabled && el.getClientRects().length > 0);
+// The tag button of the list toolbar in the layout "search bar on top" has no name either: it is the menu button with the tag icon
+// that is not a row's hover button and not the reader's. With a message open the list is laid out with no width and inert;
+// behind an inline app it is not displayed.
+function listTagButton(): HTMLButtonElement | undefined {
+  return Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')).find((el) => !el.disabled
+    && el.getClientRects().length > 0
+    && !!el.querySelector(':scope > svg.tabler-icon-tag')
+    && !el.matches('[data-testid="hover-action-tag"]')
+    && !el.closest('[data-overflow-item], [inert], [role="menu"]'));
+}
+
+/** The key state `rows-selected`: rows are ticked in the list, no message is shown and no composer is open. */
+function rowsSelected(): boolean {
+  // The page hands a cursor function over only in the layout with a list cursor and while no composer is open.
+  return !!reader && !reader.shown && reader.cursor !== null && useEmailStore.getState().selectedEmailKeys.size > 0;
+}
+
+/** `t`: clicks the tag button of the reader toolbar with a message open, else of the list toolbar with rows ticked. Answers whether the button was there. */
+function openTagMenu(): boolean {
+  const button = reader?.shown ? readerTagButton() : rowsSelected() ? listTagButton() : undefined;
   if (!button) return false;
   // A click on the button of an open menu closes it; two fast presses can both arrive before the first one opened it.
   if (button.getAttribute('aria-expanded') === 'true') return true;
@@ -478,8 +499,10 @@ export function registerMailReader<T>(shown: boolean, step: (direction: 1 | -1) 
   // The message was closed: the next `n` or `p` starts from the open message again, and a tag menu left open is gone with its button.
   if (!shown) {
     memory = null;
-    tagMenuWait?.();
+    // Only at the change: the list renders often, and a menu `t` opened there must keep its wait.
+    if (shownBefore) tagMenuWait?.();
   }
+  shownBefore = shown;
   showStart();
 
   return () => {
@@ -561,3 +584,5 @@ export function registerMailRefresh(refresh: () => Promise<void>): () => void {
     if (pageRefresh === refresh) pageRefresh = null;
   };
 }
+
+setKeyStateCheck('rows-selected', rowsSelected);

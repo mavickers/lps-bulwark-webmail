@@ -1,14 +1,14 @@
 /* global module */
 // Single Mail keys: "u" goes back to the list from an open message and refreshes the list otherwise, "n"/"p" step through the open conversation,
-// and "j"/"k" open the next or previous conversation while a message is open. "t" opens the tag menu of the open message.
+// and "j"/"k" open the next or previous conversation while a message is open. "t" opens the tag menu of the open message, or of the ticked rows of the list.
 
 let api = null;
 
 // Mail is "/", "/mail" and "/mail/...", each with an optional locale in front.
 const MAIL_PATH = /^\/(?:[a-z]{2}(?:-[A-Z]{2})?(?:\/|$))?(?:mail(?:\/.*)?)?$/;
 
-// The keys that are the plugin's only in one state; in every other state they stay with the app.
-const CONDITIONS = { listNext: 'message-open', listPrevious: 'message-open', tagMenu: 'message-open' };
+// The keys that are the plugin's only in a state, or in one of a list of states; in every other state they stay with the app.
+const CONDITIONS = { listNext: 'message-open', listPrevious: 'message-open', tagMenu: ['message-open', 'rows-selected'] };
 
 function onMail(path) {
   return typeof path === 'string' && MAIL_PATH.test(path);
@@ -54,7 +54,7 @@ module.exports = {
     listPrevious: { keys: 'k', label: 'Previous conversation, while a message is open', handler: step('stepMailList', 'previous') },
     tagMenu: {
       keys: 't',
-      label: 'Tag menu of the open message',
+      label: 'Tag menu of the open message, or of the ticked rows',
       handler(context) {
         if (!applies(context)) return;
 
