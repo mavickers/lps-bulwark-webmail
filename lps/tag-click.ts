@@ -57,7 +57,15 @@ export async function tagClick(
 
   // On a phone the sidebar is a drawer over the list: it closes, as after the vendor's tag view.
   showListOnPhone();
-  if (keywordId === null) { openInbox(); return; }
+  if (keywordId === null) {
+    // Ended here, from the store: the page's go-to may still hold the state of before the search, and would then keep it.
+    const mail = useEmailStore.getState();
+    mail.setSearchQuery('');
+    mail.clearSearchFilters();
+    openInbox();
+
+    return;
+  }
 
   const query = tagWord(keywordId);
   // The page opens the Inbox and loads it; the search is started after that, or the Inbox's list would replace its result.
@@ -69,14 +77,15 @@ export async function tagClick(
 
 /**
  * The tag that the sidebar highlights: the open tag view's, else the tag of a search that is one `tag:` word
- * over every folder with no filter, which lists what the tag view listed.
+ * over every folder with no filter and outside a view such as "All starred", which lists what the tag view listed.
  */
 export function sidebarTag(selectedKeyword: string | null, searchQuery: string): string | null {
   if (selectedKeyword) return selectedKeyword;
 
-  const { searchFilters, searchMailboxId } = useEmailStore.getState();
+  const { searchFilters, searchMailboxId, crossView, isUnifiedView } = useEmailStore.getState();
+  const whole = isFilterEmpty(searchFilters) && isAllFoldersSearchScope(searchMailboxId) && !crossView && !isUnifiedView;
 
-  return isFilterEmpty(searchFilters) && isAllFoldersSearchScope(searchMailboxId) ? onlyTag(searchQuery) : null;
+  return whole ? onlyTag(searchQuery) : null;
 }
 
 /**

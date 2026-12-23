@@ -144,10 +144,13 @@ describe('a click on a tag in the sidebar', () => {
     expect(selectEmail).toHaveBeenCalledWith(null);
   });
 
-  it('a second click on the highlighted tag opens the Inbox, which ends the search', async () => {
+  it('a second click on the highlighted tag ends the search in the store, then opens the Inbox', async () => {
     useEmailStore.setState({ searchQuery: 'tag:blue' });
+    let atGoTo: unknown[] = [];
+    goTo.mockImplementation(() => { const m = useEmailStore.getState(); atGoTo = [m.searchQuery, m.searchFilters.isStarred]; });
     await tagClick(null, null, openTagView);
 
+    expect(atGoTo).toEqual(['', null]);
     expect(goTo).toHaveBeenCalledWith('inbox');
     expect(searchEmails).not.toHaveBeenCalled();
     expect(openTagView).not.toHaveBeenCalled();
@@ -183,6 +186,13 @@ describe('the tag that the sidebar highlights', () => {
 
     useEmailStore.setState({ searchMailboxId: '' });
     useEmailStore.getState().setSearchFilters({ isStarred: true });
+    expect(sidebarTag(null, 'tag:blue')).toBeNull();
+
+    useEmailStore.getState().clearSearchFilters();
+    useEmailStore.setState({ searchMailboxId: '', crossView: 'starred' as never });
+    expect(sidebarTag(null, 'tag:blue')).toBeNull();
+
+    useEmailStore.setState({ crossView: null as never, isUnifiedView: true });
     expect(sidebarTag(null, 'tag:blue')).toBeNull();
   });
 });
