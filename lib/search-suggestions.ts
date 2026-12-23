@@ -2,6 +2,8 @@
 // recent searches with contact/sender matches, and splitting a label into
 // highlighted / plain segments for the matched substring.
 
+import type { TagSuggestion } from "@/lps/tag-suggestions";
+
 export interface ContactSuggestion {
   name: string;
   email: string;
@@ -9,7 +11,8 @@ export interface ContactSuggestion {
 
 export type SearchSuggestion =
   | { kind: "recent"; query: string }
-  | { kind: "contact"; name: string; email: string };
+  | { kind: "contact"; name: string; email: string }
+  | TagSuggestion;
 
 /** Recent searches shown when the search bar is focused but empty. */
 export const MAX_RECENT_IDLE = 5;

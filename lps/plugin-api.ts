@@ -4,9 +4,17 @@ import type { Email } from '@/lib/jmap/types';
 import type { InstalledPlugin, Permission } from '@/lib/plugin-types';
 import { refreshMailView } from '@/lib/manual-mail-refresh';
 import { sessionClient } from '@/lib/plugin-sandbox/host-api-input';
+import { openNewComposerWindow } from '@/lib/popout/open';
+import { composerPopoutsAvailable } from '@/lib/popout/support';
 import { emailKeyFor } from '@/lib/thread-utils';
+import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
-import { setKeyCondition, setKeyState, setKeyStateCheck } from './plugin-keys';
+import { endKeyHold, setKeyCondition, setKeyState, setKeyStateCheck } from './plugin-keys';
+import { goToAllMail, startTagSearch } from './tag-search-box';
+import './tag-search-source';
+import { setAfterTagPick } from './tag-suggestions';
+
+export { registerMailGoTo } from './tag-search-box';
 
 type Direction = 'next' | 'previous';
 
@@ -67,9 +75,12 @@ let shownBefore = false;
 /** Method → permission of the plugin API group `lps`, joined into PERM_PER_METHOD. */
 export const LPS_PERMS: Readonly<Record<string, Permission | null>> = {
   'lps.closeMessage': 'email:read',
+  'lps.goToAllMail': 'email:read',
+  'lps.openComposeWindow': 'ui:keyboard',
   'lps.openTagMenu': 'email:read',
   'lps.refreshMail': 'email:read',
   'lps.setKeyCondition': 'ui:keyboard',
+  'lps.startTagSearch': 'ui:keyboard',
   'lps.stepConversation': 'email:read',
   'lps.stepMailList': 'email:read',
 };
@@ -87,6 +98,7 @@ export const LPS_METHODS: ApiMethods = Object.fromEntries(
 
 /** Runs a method of the group; the host has checked the permission before. */
 export async function dispatchLps(plugin: Pick<InstalledPlugin, 'id'>, method: string, args: unknown[]): Promise<unknown> {
+  endKeyHold();
   if (!inUse) {
     inUse = true;
     showStart();
@@ -95,12 +107,18 @@ export async function dispatchLps(plugin: Pick<InstalledPlugin, 'id'>, method: s
   switch (method) {
     case 'lps.closeMessage':
       return closeMessage();
+    case 'lps.goToAllMail':
+      return goToAllMail();
+    case 'lps.openComposeWindow':
+      return openComposeWindow();
     case 'lps.openTagMenu':
       return openTagMenu();
     case 'lps.refreshMail':
       return refreshMail(method);
     case 'lps.setKeyCondition':
       return setKeyCondition(plugin.id, args[0], args[1]);
+    case 'lps.startTagSearch':
+      return startTagSearch();
     case 'lps.stepConversation':
       return stepConversation(direction(method, args[0]));
     case 'lps.stepMailList':
@@ -319,6 +337,13 @@ function closeMessage(): boolean {
   return true;
 }
 
+/** `Shift+C`: a new message in a window of its own. Answers false where the app offers no such window, or a pop-up blocker refused it. */
+function openComposeWindow(): boolean {
+  if (!composerPopoutsAvailable()) return false;
+
+  return openNewComposerWindow(useAuthStore.getState().activeAccountId);
+}
+
 // In a narrow toolbar the button is in the ⋮ menu and not displayed: the key does nothing then.
 function readerTagButton(): HTMLButtonElement | undefined {
   return Array.from(document.querySelectorAll<HTMLButtonElement>(TAG_BUTTON)).find((el) => !el.disabled && el.getClientRects().length > 0);
@@ -535,40 +560,42 @@ function releaseSearchFocus(): void {
     const active = document.activeElement;
     if (!field || !(active instanceof HTMLInputElement) || !field.contains(active)) return;
 
-    const text = active.value;
     // Enter in an empty box runs no search (it leaves one, or does nothing): the cursor of the folder stays.
-    if (!text.trim()) return;
-
-    const selectedBefore = openEmailId();
-    const mail = () => useEmailStore.getState();
-    let phase: 'query' | 'results' | 'settling' | 'done' = 'query';
-    const finish = () => {
-      phase = 'done';
-      unsubscribe();
-    };
-    const check = () => {
-      if (phase === 'query' && mail().searchQuery === text && active.value === text) {
-        phase = 'results';
-        setTimeout(() => { if (document.activeElement === active && mail().searchQuery === active.value) active.blur(); }, 50);
-      }
-      if (phase !== 'results' || mail().isLoading) return;
-
-      // The list draws its rows after the results arrive; a search with filters starts loading a moment after the text is set.
-      phase = 'settling';
-      setTimeout(() => {
-        if (phase !== 'settling') return;
-        if (mail().isLoading) { phase = 'results'; return; }
-
-        finish();
-        cursorOnFirstRow(text, selectedBefore);
-      }, 50);
-    };
-    const unsubscribe = useEmailStore.subscribe(check);
-
-    // A search that never takes the typed text (a trimmed one, a failed one) leaves the focus and the cursor where they are.
-    setTimeout(finish, 10_000);
-    check();
+    if (active.value.trim()) releaseAfterSearch(active, active.value);
   });
+}
+
+/** After a search with this text was started from the box: the box gives up the focus and the first result gets the cursor. Also for a pick from the list of the box, which sends no `submit`. */
+export function releaseAfterSearch(active: HTMLInputElement, text: string): void {
+  const selectedBefore = openEmailId();
+  const mail = () => useEmailStore.getState();
+  let phase: 'query' | 'results' | 'settling' | 'done' = 'query';
+  const finish = () => {
+    phase = 'done';
+    unsubscribe();
+  };
+  const check = () => {
+    if (phase === 'query' && mail().searchQuery === text && active.value === text) {
+      phase = 'results';
+      setTimeout(() => { if (document.activeElement === active && mail().searchQuery === active.value) active.blur(); }, 50);
+    }
+    if (phase !== 'results' || mail().isLoading) return;
+
+    // The list draws its rows after the results arrive; a search with filters starts loading a moment after the text is set.
+    phase = 'settling';
+    setTimeout(() => {
+      if (phase !== 'settling') return;
+      if (mail().isLoading) { phase = 'results'; return; }
+
+      finish();
+      cursorOnFirstRow(text, selectedBefore);
+    }, 50);
+  };
+  const unsubscribe = useEmailStore.subscribe(check);
+
+  // A search that never takes the typed text (a trimmed one, a failed one) leaves the focus and the cursor where they are.
+  setTimeout(finish, 10_000);
+  check();
 }
 
 // Not when the user moved the cursor or opened a message while the results loaded.
@@ -592,3 +619,4 @@ export function registerMailRefresh(refresh: () => Promise<void>): () => void {
 }
 
 setKeyStateCheck('rows-selected', rowsSelected);
+setAfterTagPick(releaseAfterSearch);

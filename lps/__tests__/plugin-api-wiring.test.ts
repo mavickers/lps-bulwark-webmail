@@ -68,6 +68,12 @@ describe('api.lps in the sandbox', () => {
     expect(last()).toMatchObject({ method: 'lps.closeMessage', args: [] });
     void lps.openTagMenu().catch(() => {});
     expect(last()).toMatchObject({ method: 'lps.openTagMenu', args: [] });
+    void lps.goToAllMail().catch(() => {});
+    expect(last()).toMatchObject({ method: 'lps.goToAllMail', args: [] });
+    void lps.startTagSearch().catch(() => {});
+    expect(last()).toMatchObject({ method: 'lps.startTagSearch', args: [] });
+    void lps.openComposeWindow().catch(() => {});
+    expect(last()).toMatchObject({ method: 'lps.openComposeWindow', args: [] });
   }, 30_000);
 });
 
@@ -76,7 +82,7 @@ describe('the Mail page registers its refresh', () => {
   it('imports registerMailRefresh and registers handleManualRefresh', () => {
     const source = readFileSync(path.resolve(__dirname, '../../components/mail/mail-app.tsx'), 'utf8');
 
-    expect(source).toContain('import { registerMailReader, registerMailRefresh } from "@/lps/plugin-api";');
+    expect(source).toContain('import { registerMailGoTo, registerMailReader, registerMailRefresh } from "@/lps/plugin-api";');
     expect(source).toContain('useEffect(() => registerMailRefresh(handleManualRefresh), [handleManualRefresh]);');
   });
 
@@ -133,6 +139,37 @@ describe('the Mail page registers its refresh', () => {
 
     expect(source).toContain('data-search-input');
     expect(source).toContain('<form');
+    expect(source).toContain('if (!tagSearch(draft)) commitDraft();');
+  });
+
+  it('the tags of tag: in the search box are registered with the plugin API, and the vendor still calls our function', () => {
+    expect(readFileSync(path.resolve(__dirname, '../plugin-api.ts'), 'utf8')).toContain("import './tag-search-source';");
+    expect(readFileSync(path.resolve(__dirname, '../tag-search-source.ts'), 'utf8')).toContain('setTagSearchSource(searchTags);');
+    expect(readFileSync(path.resolve(__dirname, '../../lib/jmap/search-utils.ts'), 'utf8')).toContain('property === "text" ? tagSearch(raw) : null');
+  });
+
+  it('the Mail page hands over its g then a letter, and the help row names the letters of the table', () => {
+    const page = readFileSync(path.resolve(__dirname, '../../components/mail/mail-app.tsx'), 'utf8');
+    const keys = readFileSync(path.resolve(__dirname, '../../hooks/use-keyboard-shortcuts.ts'), 'utf8');
+    const help = readFileSync(path.resolve(__dirname, '../../lib/keyboard-shortcuts/mail.ts'), 'utf8');
+
+    expect(page).toContain('useEffect(() => registerMailGoTo(keyboardHandlers.onGoToMailbox), [keyboardHandlers]);');
+    expect(keys).toContain("n: 'sent',");
+    expect(keys).toMatch(/GoToMailboxTarget = [^;]*'inbox'[^;]*'all'/);
+    expect(help).toContain('"g → i / s / n / d / a"');
+  });
+
+  it('the vendor\'s suggestion list still asks for our tag rows, draws them and picks them', () => {
+    const box = readFileSync(path.resolve(__dirname, '../../components/search/search-box.tsx'), 'utf8');
+    const list = readFileSync(path.resolve(__dirname, '../../components/search/search-suggestions.tsx'), 'utf8');
+    const kinds = readFileSync(path.resolve(__dirname, '../../lib/search-suggestions.ts'), 'utf8');
+
+    expect(box).toContain('const tags = tagSuggestions(draft);');
+    expect(box).toContain('if (suggestion.kind === "recent" || suggestion.kind === "tag") {');
+    expect(box).toContain('aria-activedescendant={activeIndex >= 0 ? suggestionOptionId(listId, activeIndex) : undefined}');
+    expect(list).toContain('if (suggestion.kind === "tag") return <TagSuggestionRow');
+    expect(kinds).toContain('  | TagSuggestion;');
+    expect(readFileSync(path.resolve(__dirname, '../plugin-api.ts'), 'utf8')).toContain('setAfterTagPick(releaseAfterSearch);');
   });
 
   it('the host passes the calling plugin to our dispatcher', () => {

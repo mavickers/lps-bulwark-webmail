@@ -12,7 +12,7 @@
 
 import { isEditableEventTarget, shortcutKey } from '@/lib/keyboard';
 import type { SandboxInstance } from './host-bridge';
-import { checkPluginKey, forgetPluginKeys, holdsPluginKey, markPluginKeyTaken, pluginKeyArgs, skipsPluginKey } from '@/lps/plugin-keys';
+import { checkPluginKey, forgetPluginKeys, holdsPluginKey, markPluginKeyTaken, matchesKeySequence, pluginKeyArgs, skipsPluginKey } from '@/lps/plugin-keys';
 import type { InstalledPlugin } from '../plugin-types';
 import { shortcutContextFor } from './app-context';
 import { noteUserAction } from './user-actions';
@@ -118,7 +118,7 @@ function onKeyDown(ev: KeyboardEvent): void {
     const combo = normaliseCombo(binding.keys);
     if (!combo) continue;
     if (skipsPluginKey(combo, RESERVED_KEYS)) continue;
-    if (eventMatches(ev, combo)) {
+    if (eventMatches(ev, combo) || matchesKeySequence(ev, combo)) {
       // Not stopPropagation: the app's own listeners still see the key.
       ev.preventDefault();
       if (!holdsPluginKey(ev, combo, RESERVED_KEYS)) void binding.invoke();

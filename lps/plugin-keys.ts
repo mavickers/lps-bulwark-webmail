@@ -62,9 +62,12 @@ const pendingConditions = new Map<string, { pluginId: string; state: KeyConditio
 const stateNow: Record<KeyState, boolean> = { 'message-open': false, 'rows-selected': false };
 // The vendor's Mail keys `g` then a letter (go to a folder), copied from hooks/use-keyboard-shortcuts.ts (GO_TO_KEYS, GO_TO_SEQUENCE_MS).
 // The second key stays with the app, or a plugin key on one of these letters would end the sequence.
-export const GO_TO_LETTERS = new Set(['i', 's', 't', 'd', 'a']);
+export const GO_TO_LETTERS = new Set(['i', 's', 'n', 'd', 'a']);
 export const GO_TO_MS = 1500;
 let goKey: { at: number } | null = null;
+// Until when the keys after a sequence are held; the longest wait for a plugin's call.
+const KEY_HOLD_MS = 1000;
+let heldUntil = 0;
 // A state that is worked out at the key press, because no page reports each of its changes.
 const stateChecks: Partial<Record<KeyState, () => boolean>> = {};
 
@@ -75,6 +78,21 @@ export function isSingleKey(combo: ParsedKey | null, reserved: ReadonlySet<strin
   return [...combo.key].length === 1 && combo.key.trim() !== '' && !reserved.has(combo.key);
 }
 
+// A key declared as "g t": the letter after a plain `g`, within the vendor's wait. The vendor's parser leaves it as one key name.
+const SEQUENCE = /^g ([a-z])$/;
+
+/** The second letter of a key declared as `g` then a letter; null for every other key. */
+export function sequenceLetter(combo: ParsedKey | null): string | null {
+  if (!combo || combo.ctrl || combo.alt || combo.meta || combo.shift) return null;
+
+  return SEQUENCE.exec(combo.key)?.[1] ?? null;
+}
+
+// A key without a modifier: one character, or `g` then a letter. Both follow the two switches and get the context.
+function isBareKey(combo: ParsedKey | null, reserved: ReadonlySet<string>): boolean {
+  return isSingleKey(combo, reserved) || sequenceLetter(combo) !== null;
+}
+
 /** Registration: whether the key is accepted (the vendor's rule or a single key). Records the verdict. */
 export function checkPluginKey(
   pluginId: string,
@@ -83,7 +101,7 @@ export function checkPluginKey(
   reserved: ReadonlySet<string>,
   vendorAllows: boolean,
 ): boolean {
-  const single = isSingleKey(combo, reserved);
+  const single = isBareKey(combo, reserved);
   const accepted = !!combo && (vendorAllows || single);
   const reason: KeyRefusal = !combo ? 'unparsed' : reserved.has(combo.key) ? 'reserved' : 'not-allowed';
 
@@ -185,25 +203,65 @@ function hasGoToKeys(): boolean {
   return useSettingsStore.getState().interfaceLayout === 'mountain-view';
 }
 
-if (typeof window !== 'undefined') window.addEventListener('keydown', noteGoKey, true);
+if (typeof window !== 'undefined') {
+  // The hold first: a held key starts no wait and reaches no binding.
+  window.addEventListener('keydown', holdKey, true);
+  window.addEventListener('keydown', noteGoKey, true);
+}
+
+function afterGoKey(): boolean {
+  return goKey !== null && Date.now() - goKey.at <= GO_TO_MS;
+}
 
 function isGoToLetter(combo: ParsedKey): boolean {
-  if (goKey === null || Date.now() - goKey.at > GO_TO_MS) return false;
+  if (!afterGoKey()) return false;
 
   return !combo.shift && !combo.ctrl && !combo.alt && !combo.meta && GO_TO_LETTERS.has(combo.key);
 }
 
+// After `g`, a letter that an accepted sequence ends with belongs to the sequence, not to the plain key on the same letter.
+function isSequenceSecond(combo: ParsedKey): boolean {
+  if (!afterGoKey() || combo.shift || combo.ctrl || combo.alt || combo.meta) return false;
+
+  return [...records.values()].some((record) => !record.refused && sequenceLetter(record.combo) === combo.key);
+}
+
+/** Key press: whether the event ends a declared sequence, `g` then this letter. The vendor's test knows single events only. */
+export function matchesKeySequence(ev: Pick<KeyboardEvent, 'key' | 'code' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey'>, combo: ParsedKey): boolean {
+  const letter = sequenceLetter(combo);
+  if (letter === null || !afterGoKey() || ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.altKey) return false;
+  if (shortcutKey(ev) !== letter) return false;
+
+  // Its handler runs in the plugin's frame and acts a moment later. A letter typed in between would be a Mail key on the cursor row (`e` archives it).
+  heldUntil = Date.now() + KEY_HOLD_MS;
+
+  return true;
+}
+
+/** The plugin's call has arrived at the host: the keys after a sequence are no longer held. */
+export function endKeyHold(): void {
+  heldUntil = 0;
+}
+
+// Keys outside a field, while a sequence's handler is on its way: taken from the app and from the plugins, and lost.
+function holdKey(e: KeyboardEvent): void {
+  if (Date.now() >= heldUntil || e.ctrlKey || e.metaKey || e.altKey || isEditableEventTarget(e)) return;
+
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}
+
 /** Key press: whether to pass over this binding. A single key is passed over while switched off, a key with a condition outside its state, the second key of `g` then a letter. */
 export function skipsPluginKey(combo: ParsedKey, reserved: ReadonlySet<string>): boolean {
-  if (isSingleKey(combo, reserved) && !areSingleKeysOn()) return true;
-  if (isGoToLetter(combo)) return true;
+  if (isBareKey(combo, reserved) && !areSingleKeysOn()) return true;
+  if (isGoToLetter(combo) || isSequenceSecond(combo)) return true;
 
   return conditionFails(combo);
 }
 
 /** Key press: a held single key. The plugin still takes the key from the app, and its handler is not called again. */
 export function holdsPluginKey(ev: Pick<KeyboardEvent, 'repeat'>, combo: ParsedKey, reserved: ReadonlySet<string>): boolean {
-  return ev.repeat && isSingleKey(combo, reserved);
+  return ev.repeat && isBareKey(combo, reserved);
 }
 
 function isDialogOpen(): boolean {
@@ -216,7 +274,7 @@ function isDialogOpen(): boolean {
 
 /** Key press: the arguments of the plugin's handler. A key with a modifier keeps the vendor's empty list. */
 export function pluginKeyArgs(pluginId: string, combo: ParsedKey | null, reserved: ReadonlySet<string>, vendorContext?: object): unknown[] {
-  if (!isSingleKey(combo, reserved)) return vendorContext ? [vendorContext] : [];
+  if (!isBareKey(combo, reserved)) return vendorContext ? [vendorContext] : [];
 
   const mail = useEmailStore.getState();
   const plugin = usePluginStore.getState().plugins.find((p) => p.id === pluginId);

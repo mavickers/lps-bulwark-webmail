@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import { X, History } from "@/components/icons";
 import { cn } from "@/lib/cn";
 import { Avatar } from "@/components/ui/avatar";
+import { TagSuggestionRow } from "@/lps/tag-suggestions";
 import { splitHighlight, type ContactSuggestion, type SearchSuggestion } from "@/lib/search-suggestions";
 
 export function suggestionOptionId(listId: string, index: number): string {
@@ -99,6 +100,7 @@ export function SearchSuggestions({
             </div>
           ));
 
+        if (suggestion.kind === "tag") return <TagSuggestionRow key={`tag-${suggestion.id}`} id={suggestionOptionId(id, i)} suggestion={suggestion} selected={selected} first={i === 0} onSelect={onSelect} />;
         if (suggestion.kind === "recent") {
           return (
             <div key={`recent-${suggestion.query}`}>
