@@ -93,6 +93,8 @@ export const LITE_API_STRING_ALLOWLIST = [
   // stores/plugin-store.ts + theme-store.ts - initializePlugins()/syncServerThemes() return early in Lite.
   "/api/plugins",
   "/api/plugin-approval-status",
+  // lps/stalwart-about.tsx - the effect returns early in Lite.
+  "/api/lps/stalwart-version",
   "/api/plugin-signing-pubkey",
   "/api/admin/plugins",
   "/api/admin/themes",
