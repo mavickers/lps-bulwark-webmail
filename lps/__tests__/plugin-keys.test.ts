@@ -155,6 +155,20 @@ describe('single keys for plugins', () => {
     expect(plugin.invokeHook.mock.calls[0][1][0]).toMatchObject({ layerOpen: false });
   });
 
+  it('joins the vendor context of the loader with ours for a single key, and passes it alone for a key with a modifier', () => {
+    const installed = { id: 'hello', name: 'Hello', enabled: true, permissions: ['ui:keyboard'] } as unknown as InstalledPlugin;
+    const plugin = instance('hello');
+    disposers.push(registerShortcuts(plugin, [{ id: 'hi', keys: 'l', label: 'Hello' }, { id: 'new', keys: 'Alt+N', label: 'New note' }], installed));
+
+    press('l');
+    press('n', { altKey: true });
+
+    expect(plugin.invokeHook.mock.calls[0][1]).toEqual([
+      { view: expect.any(String), layerOpen: false, path: window.location.pathname, selectedEmailIds: [], openEmailId: null },
+    ]);
+    expect(plugin.invokeHook.mock.calls[1][1]).toEqual([{ view: expect.any(String) }]);
+  });
+
   it('gives message ids only to a plugin that may read mail', () => {
     useEmailStore.setState({ selectedEmailKeys: new Set(['m1', 'm2']) });
     usePluginStore.setState({ plugins: [
