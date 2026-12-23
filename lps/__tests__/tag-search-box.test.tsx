@@ -240,16 +240,17 @@ describe('tag: with nothing after it', () => {
 
   it('stays when the focus moves into the suggestion list', () => {
     act(() => { startTagSearch(); });
-    const list = document.createElement('div');
-    list.id = field().getAttribute('aria-controls')!;
+    // The list of the box, which shows the tags after `tag:`; without a tag there is none, and one is made.
+    const id = field().getAttribute('aria-controls')!;
+    const list = document.getElementById(id) ?? Object.assign(document.createElement('div'), { id });
     const button = document.createElement('button');
     list.append(button);
-    document.body.append(list);
+    if (!list.isConnected) document.body.append(list);
 
     fireEvent.blur(field(), { relatedTarget: button });
     expect(field().value).toBe('tag:');
 
-    list.remove();
+    button.remove();
   });
 
   it('Enter in a tag view opens the Inbox before every message is listed', () => {

@@ -158,6 +158,19 @@ describe('the Mail page registers its refresh', () => {
     expect(help).toContain('"g → i / s / n / d / a"');
   });
 
+  it('the vendor\'s suggestion list still asks for our tag rows, draws them and picks them', () => {
+    const box = readFileSync(path.resolve(__dirname, '../../components/search/search-box.tsx'), 'utf8');
+    const list = readFileSync(path.resolve(__dirname, '../../components/search/search-suggestions.tsx'), 'utf8');
+    const kinds = readFileSync(path.resolve(__dirname, '../../lib/search-suggestions.ts'), 'utf8');
+
+    expect(box).toContain('const tags = tagSuggestions(draft);');
+    expect(box).toContain('if (suggestion.kind === "recent" || suggestion.kind === "tag") {');
+    expect(box).toContain('aria-activedescendant={activeIndex >= 0 ? suggestionOptionId(listId, activeIndex) : undefined}');
+    expect(list).toContain('if (suggestion.kind === "tag") return <TagSuggestionRow');
+    expect(kinds).toContain('  | TagSuggestion;');
+    expect(readFileSync(path.resolve(__dirname, '../plugin-api.ts'), 'utf8')).toContain('setAfterTagPick(releaseAfterSearch);');
+  });
+
   it('the host passes the calling plugin to our dispatcher', () => {
     const source = readFileSync(path.resolve(__dirname, '../../lib/plugin-sandbox/host-api.ts'), 'utf8');
 

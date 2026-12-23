@@ -12,6 +12,7 @@ import { useEmailStore } from '@/stores/email-store';
 import { endKeyHold, setKeyCondition, setKeyState, setKeyStateCheck } from './plugin-keys';
 import { goToAllMail, startTagSearch } from './tag-search-box';
 import './tag-search-source';
+import { setAfterTagPick } from './tag-suggestions';
 
 export { registerMailGoTo } from './tag-search-box';
 
@@ -559,40 +560,42 @@ function releaseSearchFocus(): void {
     const active = document.activeElement;
     if (!field || !(active instanceof HTMLInputElement) || !field.contains(active)) return;
 
-    const text = active.value;
     // Enter in an empty box runs no search (it leaves one, or does nothing): the cursor of the folder stays.
-    if (!text.trim()) return;
-
-    const selectedBefore = openEmailId();
-    const mail = () => useEmailStore.getState();
-    let phase: 'query' | 'results' | 'settling' | 'done' = 'query';
-    const finish = () => {
-      phase = 'done';
-      unsubscribe();
-    };
-    const check = () => {
-      if (phase === 'query' && mail().searchQuery === text && active.value === text) {
-        phase = 'results';
-        setTimeout(() => { if (document.activeElement === active && mail().searchQuery === active.value) active.blur(); }, 50);
-      }
-      if (phase !== 'results' || mail().isLoading) return;
-
-      // The list draws its rows after the results arrive; a search with filters starts loading a moment after the text is set.
-      phase = 'settling';
-      setTimeout(() => {
-        if (phase !== 'settling') return;
-        if (mail().isLoading) { phase = 'results'; return; }
-
-        finish();
-        cursorOnFirstRow(text, selectedBefore);
-      }, 50);
-    };
-    const unsubscribe = useEmailStore.subscribe(check);
-
-    // A search that never takes the typed text (a trimmed one, a failed one) leaves the focus and the cursor where they are.
-    setTimeout(finish, 10_000);
-    check();
+    if (active.value.trim()) releaseAfterSearch(active, active.value);
   });
+}
+
+/** After a search with this text was started from the box: the box gives up the focus and the first result gets the cursor. Also for a pick from the list of the box, which sends no `submit`. */
+export function releaseAfterSearch(active: HTMLInputElement, text: string): void {
+  const selectedBefore = openEmailId();
+  const mail = () => useEmailStore.getState();
+  let phase: 'query' | 'results' | 'settling' | 'done' = 'query';
+  const finish = () => {
+    phase = 'done';
+    unsubscribe();
+  };
+  const check = () => {
+    if (phase === 'query' && mail().searchQuery === text && active.value === text) {
+      phase = 'results';
+      setTimeout(() => { if (document.activeElement === active && mail().searchQuery === active.value) active.blur(); }, 50);
+    }
+    if (phase !== 'results' || mail().isLoading) return;
+
+    // The list draws its rows after the results arrive; a search with filters starts loading a moment after the text is set.
+    phase = 'settling';
+    setTimeout(() => {
+      if (phase !== 'settling') return;
+      if (mail().isLoading) { phase = 'results'; return; }
+
+      finish();
+      cursorOnFirstRow(text, selectedBefore);
+    }, 50);
+  };
+  const unsubscribe = useEmailStore.subscribe(check);
+
+  // A search that never takes the typed text (a trimmed one, a failed one) leaves the focus and the cursor where they are.
+  setTimeout(finish, 10_000);
+  check();
 }
 
 // Not when the user moved the cursor or opened a message while the results loaded.
@@ -616,3 +619,4 @@ export function registerMailRefresh(refresh: () => Promise<void>): () => void {
 }
 
 setKeyStateCheck('rows-selected', rowsSelected);
+setAfterTagPick(releaseAfterSearch);

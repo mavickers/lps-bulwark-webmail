@@ -4,6 +4,7 @@
 import { DEFAULT_SEARCH_FILTERS } from '@/lib/jmap/search-utils';
 import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
+import { tagPicked, tagSuggestions } from './tag-suggestions';
 
 type GoTo = (target: 'inbox') => void;
 
@@ -122,9 +123,31 @@ function onFocusOut(e: FocusEvent): void {
   setText(field, useEmailStore.getState().searchQuery ?? '');
 }
 
+// Enter while the list of the box shows tags. Answers whether a tag row takes this Enter.
+function pickTagRow(field: HTMLInputElement): boolean {
+  if (field.getAttribute('aria-expanded') !== 'true') return false;
+
+  // A row highlighted with the arrow keys: the vendor's list picks it and starts the search, with no `submit` of the form.
+  const highlighted = document.getElementById(field.getAttribute('aria-activedescendant') || ' ');
+  if (highlighted) {
+    const query = highlighted.getAttribute('data-lps-tag-query');
+    if (query) tagPicked(query);
+
+    return query !== null;
+  }
+
+  // No row highlighted and one match: the word is completed, and the form's submit, which follows this key, runs the completed text.
+  const only = tagSuggestions(field.value)?.find((row) => row.only);
+  if (only) setText(field, only.query);
+
+  return !!only;
+}
+
 // Enter on `tag:` alone, as Gmail: the box is emptied, the vendor's form ends a search in force, and every message shows.
 function onEnter(e: KeyboardEvent): void {
   if (e.key !== 'Enter' || e.isComposing || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+
+  if (e.target instanceof HTMLInputElement && e.target.matches(FIELD) && pickTagRow(e.target)) return;
 
   const field = loneTagField(e.target);
   // A highlighted row of the suggestion list takes the Enter.

@@ -8,6 +8,7 @@ import { useContactStore } from "@/stores/contact-store";
 import { useSearchHistoryStore } from "@/stores/search-history-store";
 import { buildSearchSuggestions, listSenderMatches, type ContactSuggestion, type SearchSuggestion } from "@/lib/search-suggestions";
 import { useEmailStore } from "@/stores/email-store";
+import { tagSuggestions } from "@/lps/tag-suggestions";
 import { SearchSuggestions, suggestionOptionId } from "./search-suggestions";
 
 export type ContactSearchField = "from" | "to";
@@ -41,6 +42,8 @@ interface SearchBoxProps {
 const EMPTY_SUGGESTIONS: SearchSuggestion[] = [];
 
 function readSearchSuggestions(draft: string): SearchSuggestion[] {
+  const tags = tagSuggestions(draft); // lps: only tags while the word being typed begins with tag:
+  if (tags) return tags;
   const query = draft.trim();
   const matches = query ? useContactStore.getState().getAutocomplete(query).filter((r) => !r.group && r.email) : [];
   const senders = query ? listSenderMatches(useEmailStore.getState().emails, query) : [];
@@ -141,7 +144,7 @@ export function SearchBox({ value, onChange, onSubmit, onClear, onSelectContact,
   const select = useCallback(
     (suggestion: SearchSuggestion) => {
       close();
-      if (suggestion.kind === "recent") {
+      if (suggestion.kind === "recent" || suggestion.kind === "tag") {
         setDraft(suggestion.query);
         onChange(suggestion.query);
         onSubmit(suggestion.query);
