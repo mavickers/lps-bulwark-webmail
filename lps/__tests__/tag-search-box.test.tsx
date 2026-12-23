@@ -132,8 +132,11 @@ describe('tag: with nothing after it', () => {
     expect(field().value).toBe('');
     expect(onSubmit).not.toHaveBeenCalled();
     expect(advancedSearch).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field());
 
     vi.advanceTimersByTime(50);
+    expect(document.activeElement).not.toBe(field());
+    expect(onChange).not.toHaveBeenCalled();
     expect(advancedSearch).toHaveBeenCalledWith(client);
     expect(allMail()).toEqual([ALL]);
     expect(goTo).not.toHaveBeenCalled();

@@ -108,7 +108,11 @@ function onEnter(e: KeyboardEvent): void {
 
   setText(field, '');
   // After this event: the form's submit, which ends a search in force, comes with it.
-  setTimeout(() => afterSearchEnded(showAllMail), 0);
+  setTimeout(() => {
+    // The box gives up the focus, so `j` and `k` work in the list at once.
+    if (document.activeElement === field) field.blur();
+    afterSearchEnded(showAllMail);
+  }, 0);
 }
 
 // On the document, in the capture phase: before the handlers that React runs from its root.
