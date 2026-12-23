@@ -303,7 +303,7 @@ describe('the second key of g then a letter', () => {
 
   beforeEach(() => {
     plugin = instance('go');
-    disposers.push(registerShortcuts(plugin, [{ id: 'tag', keys: 't', label: 'Tag' }, { id: 'up', keys: 'u', label: 'Up' }]));
+    disposers.push(registerShortcuts(plugin, [{ id: 'next', keys: 'n', label: 'Next' }, { id: 'up', keys: 'u', label: 'Up' }]));
     useSettingsStore.setState({ interfaceLayout: 'mountain-view' });
   });
   afterEach(async () => {
@@ -315,36 +315,36 @@ describe('the second key of g then a letter', () => {
 
   it('stays with the app after g, once', async () => {
     key('g');
-    expect(key('t').defaultPrevented).toBe(false);
+    expect(key('n').defaultPrevented).toBe(false);
     expect(plugin.invokeHook).not.toHaveBeenCalled();
 
     await later();
-    expect(key('t').defaultPrevented).toBe(true);
+    expect(key('n').defaultPrevented).toBe(true);
   });
 
   it('is the plugin\'s when another key came between, when the letter is none of the vendor\'s, or with Shift', async () => {
     key('g');
     key('x');
     await later();
-    expect(key('t').defaultPrevented).toBe(true);
+    expect(key('n').defaultPrevented).toBe(true);
 
     key('g');
     expect(key('u').defaultPrevented).toBe(true);
     await later();
 
     key('g', { shiftKey: true });
-    expect(key('t').defaultPrevented).toBe(true);
+    expect(key('n').defaultPrevented).toBe(true);
   });
 
   it('stays with the app until 1.5 seconds after g, and is the plugin\'s after', () => {
     vi.useFakeTimers();
     key('g');
     vi.advanceTimersByTime(1499);
-    expect(key('t').defaultPrevented).toBe(false);
+    expect(key('n').defaultPrevented).toBe(false);
 
     key('g');
     vi.advanceTimersByTime(1501);
-    expect(key('t').defaultPrevented).toBe(true);
+    expect(key('n').defaultPrevented).toBe(true);
   });
 
   it('does not count a g typed in a text field, with Ctrl, Alt or the command key, or in another layout', async () => {
@@ -352,30 +352,30 @@ describe('the second key of g then a letter', () => {
     document.body.appendChild(field);
 
     key('g', {}, field);
-    expect(key('t').defaultPrevented).toBe(true);
+    expect(key('n').defaultPrevented).toBe(true);
     for (const modifier of ['ctrlKey', 'altKey', 'metaKey']) {
       await later();
       key('g', { [modifier]: true });
-      expect(key('t').defaultPrevented).toBe(true);
+      expect(key('n').defaultPrevented).toBe(true);
     }
     await later();
     useSettingsStore.setState({ interfaceLayout: 'default' });
     key('g');
-    expect(key('t').defaultPrevented).toBe(true);
+    expect(key('n').defaultPrevented).toBe(true);
   });
 
   it('counts a g with Caps Lock on, in another keyboard layout, and held: the wait starts again', () => {
     key('G');
-    expect(key('t').defaultPrevented).toBe(false);
+    expect(key('n').defaultPrevented).toBe(false);
     key('п', { code: 'KeyG' });
-    expect(key('t').defaultPrevented).toBe(false);
+    expect(key('n').defaultPrevented).toBe(false);
 
     vi.useFakeTimers();
     key('g');
     vi.advanceTimersByTime(700);
     key('g', { repeat: true });
     vi.advanceTimersByTime(900);
-    expect(key('t').defaultPrevented).toBe(false);
+    expect(key('n').defaultPrevented).toBe(false);
   });
 
   it('ends the wait with Shift, as the vendor does, and not with Ctrl or a key in a text field', async () => {
@@ -385,14 +385,14 @@ describe('the second key of g then a letter', () => {
     key('g');
     key('Shift', { shiftKey: true });
     await later();
-    expect(key('t').defaultPrevented).toBe(true);
+    expect(key('n').defaultPrevented).toBe(true);
 
     await later();
     key('g');
     key('Control', { ctrlKey: true });
     key('x', {}, field);
     await later();
-    expect(key('t').defaultPrevented).toBe(false);
+    expect(key('n').defaultPrevented).toBe(false);
   });
 
   it('keeps a new g when the key before it has not ended the old wait yet', async () => {
@@ -401,7 +401,7 @@ describe('the second key of g then a letter', () => {
     key('g');
     await later();
 
-    expect(key('t').defaultPrevented).toBe(false);
+    expect(key('n').defaultPrevented).toBe(false);
   });
 
   it('copies the vendor\'s letters and wait', () => {
@@ -409,6 +409,93 @@ describe('the second key of g then a letter', () => {
 
     expect(source).toContain(`const GO_TO_SEQUENCE_MS = ${GO_TO_MS};`);
     expect(source.match(/const GO_TO_KEYS: Record<string, GoToMailboxTarget> = \{([^}]*)\}/)?.[1].match(/\b[a-z](?=:)/g)).toEqual([...GO_TO_LETTERS]);
+  });
+});
+
+describe('a key declared as g then a letter', () => {
+  let plugin: ReturnType<typeof instance>;
+  const key = (k: string, init: KeyboardEventInit = {}) => {
+    const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init });
+    document.body.dispatchEvent(e);
+
+    return e;
+  };
+  const later = () => new Promise((r) => setTimeout(r, 0));
+  const hooks = () => plugin.invokeHook.mock.calls.map((c: unknown[]) => c[0]);
+
+  beforeEach(() => {
+    plugin = instance('seq');
+    setKeyCondition('seq', 'tag', 'message-open');
+    disposers.push(registerShortcuts(plugin, [{ id: 'tag', keys: 't', label: 'Tag' }, { id: 'tagSearch', keys: 'g t', label: 'Tag search' }]));
+    useSettingsStore.setState({ interfaceLayout: 'mountain-view' });
+  });
+  afterEach(async () => {
+    useSettingsStore.setState({ interfaceLayout: 'default' });
+    setKeyState('message-open', false);
+    vi.useRealTimers();
+    key('x');
+    await later();
+  });
+
+  it('is accepted as a key without a modifier, and other spellings are not', () => {
+    expect(record('seq', 'tagSearch')).toMatchObject({ single: true, refused: null });
+
+    const other = instance('seq2');
+    disposers.push(registerShortcuts(other, [{ id: 'a', keys: 'g tt', label: 'A' }, { id: 'b', keys: 'h t', label: 'B' }, { id: 'c', keys: 'g 1', label: 'C' }]));
+    expect(pluginKeyRecords().filter((r) => r.pluginId === 'seq2').map((r) => r.refused)).toEqual(['not-allowed', 'not-allowed', 'not-allowed']);
+  });
+
+  it('fires on the letter after g, takes the key from the app, and gets the context', async () => {
+    key('g');
+    const second = key('t');
+    await later();
+
+    expect(second.defaultPrevented).toBe(true);
+    expect(hooks()).toEqual(['shortcut:tagSearch']);
+    expect(plugin.invokeHook.mock.calls[0][1]).toEqual([expect.objectContaining({ layerOpen: false, path: expect.any(String) })]);
+  });
+
+  it('does not fire on the letter alone, with Shift, after another key, or after the wait', async () => {
+    key('t');
+    key('g');
+    key('t', { shiftKey: true });
+    await later();
+    key('g');
+    key('x');
+    await later();
+    key('t');
+    expect(hooks()).toEqual([]);
+
+    vi.useFakeTimers();
+    key('g');
+    vi.advanceTimersByTime(1501);
+    key('t');
+    expect(hooks()).toEqual([]);
+  });
+
+  it('wins over the plain key on the same letter, which keeps the letter without g', async () => {
+    setKeyState('message-open', true);
+    key('g');
+    key('t');
+    await later();
+    expect(hooks()).toEqual(['shortcut:tagSearch']);
+
+    key('t');
+    expect(hooks()).toEqual(['shortcut:tagSearch', 'shortcut:tag']);
+  });
+
+  it('does nothing outside the layout with the search bar on top, and with single keys switched off', async () => {
+    useSettingsStore.setState({ interfaceLayout: 'default' });
+    key('g');
+    key('t');
+    await later();
+    useSettingsStore.setState({ interfaceLayout: 'mountain-view', singleKeyShortcuts: false });
+    key('g');
+    key('t');
+    await later();
+    useSettingsStore.setState({ singleKeyShortcuts: true });
+
+    expect(hooks()).toEqual([]);
   });
 });
 

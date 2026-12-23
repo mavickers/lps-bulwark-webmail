@@ -1,0 +1,163 @@
+// With the vendor's real search box: the text of the box is React state, and these tests fail when the box stops following an `input` event.
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SearchBox } from '@/components/search/search-box';
+import { useEmailStore } from '@/stores/email-store';
+import { useSearchHistoryStore } from '@/stores/search-history-store';
+import { registerMailGoTo, startTagSearch } from '@/lps/tag-search-box';
+
+vi.mock('@/components/ui/avatar', () => ({ Avatar: () => null }));
+vi.mock('@/stores/contact-store', () => {
+  const state = { contacts: [], recentRecipients: [], directoryPrincipals: [], getAutocomplete: () => [] };
+  const hook = (sel?: (s: typeof state) => unknown) => (typeof sel === 'function' ? sel(state) : state);
+  hook.getState = () => state;
+  hook.setState = (p: Partial<typeof state>) => Object.assign(state, p);
+
+  return { useContactStore: hook };
+});
+
+const onChange = vi.fn();
+const onSubmit = vi.fn();
+const onClear = vi.fn();
+const goTo = vi.fn();
+let takeBack: () => void;
+
+// As the Mail page: the box shows the store's search, and a change of the box goes to the store.
+function Box() {
+  const value = useEmailStore((s) => s.searchQuery);
+
+  return (
+    <SearchBox
+      value={value}
+      onChange={(v) => { onChange(v); useEmailStore.setState({ searchQuery: v }); }}
+      onSubmit={onSubmit}
+      onClear={() => { onClear(); useEmailStore.setState({ searchQuery: '' }); }}
+      onSelectContact={() => {}}
+    />
+  );
+}
+
+const field = () => screen.getByRole('combobox') as HTMLInputElement;
+const type = (text: string) => fireEvent.change(field(), { target: { value: text } });
+const enter = () => {
+  // As a browser: the key first, then the form's submit when no handler refused the key.
+  if (fireEvent.keyDown(field(), { key: 'Enter' })) fireEvent.submit(field().closest('form')!);
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  onChange.mockClear();
+  onSubmit.mockClear();
+  onClear.mockClear();
+  goTo.mockClear();
+  useSearchHistoryStore.setState({ recentSearches: [] });
+  useEmailStore.setState({ searchQuery: '', selectedKeyword: null });
+  takeBack = registerMailGoTo(goTo);
+  render(<Box />);
+});
+afterEach(() => {
+  takeBack();
+  vi.useRealTimers();
+});
+
+describe('g then t', () => {
+  it('puts the focus in the box, empties it and leaves tag: with the caret at the end', () => {
+    type('old words');
+
+    let started = false;
+    act(() => { started = startTagSearch(); });
+
+    expect(started).toBe(true);
+    expect(document.activeElement).toBe(field());
+    expect(field().value).toBe('tag:');
+    expect(field().selectionStart).toBe(4);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(goTo).not.toHaveBeenCalled();
+
+    // The box follows: what is typed next is added to the text it holds.
+    type('tag:work');
+    enter();
+    expect(onSubmit).toHaveBeenCalledWith('tag:work');
+  });
+
+  it('goes to the Inbox first when a tag view is open', () => {
+    useEmailStore.setState({ selectedKeyword: 'work' });
+
+    act(() => { startTagSearch(); });
+
+    expect(goTo.mock.calls).toEqual([['inbox']]);
+    expect(field().value).toBe('tag:');
+  });
+
+  it('answers false when no search box is shown', () => {
+    field().disabled = true;
+
+    expect(startTagSearch()).toBe(false);
+  });
+});
+
+describe('tag: with nothing after it', () => {
+  it('is removed when the box loses the focus, and the store never holds it', () => {
+    act(() => { startTagSearch(); });
+    fireEvent.blur(field());
+
+    expect(field().value).toBe('');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(useEmailStore.getState().searchQuery).toBe('');
+  });
+
+  it('gives the box the search in force back when it loses the focus', () => {
+    act(() => { useEmailStore.setState({ searchQuery: 'invoice' }); });
+    act(() => { startTagSearch(); });
+    fireEvent.blur(field());
+
+    expect(field().value).toBe('invoice');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('Enter empties the box, runs no search, and shows All Mail', () => {
+    act(() => { startTagSearch(); });
+    enter();
+
+    expect(field().value).toBe('');
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(goTo).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(50);
+    expect(goTo.mock.calls).toEqual([['all']]);
+  });
+
+  it('Enter ends a search in force before All Mail shows', () => {
+    act(() => { useEmailStore.setState({ searchQuery: 'invoice' }); });
+    act(() => { startTagSearch(); });
+    enter();
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onClear).toHaveBeenCalledTimes(1);
+    expect(goTo).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(50);
+    expect(goTo.mock.calls).toEqual([['all']]);
+  });
+
+  it('is found with upper case and spaces around it too', () => {
+    type('  TAG: ');
+    fireEvent.blur(field());
+
+    expect(field().value).toBe('');
+  });
+
+  it('leaves every other text alone, on a loss of focus and on Enter', () => {
+    type('tag:work');
+    fireEvent.blur(field());
+    expect(field().value).toBe('tag:work');
+    expect(onChange).toHaveBeenCalledWith('tag:work');
+
+    type('tag: work');
+    enter();
+    expect(onSubmit).toHaveBeenCalledWith('tag: work');
+    vi.advanceTimersByTime(50);
+    expect(goTo).not.toHaveBeenCalled();
+  });
+});

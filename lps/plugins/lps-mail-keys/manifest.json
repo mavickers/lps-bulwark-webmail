@@ -1,9 +1,9 @@
 {
   "id": "lps-mail-keys",
   "name": "Mail keys",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "author": "lps",
-  "description": "The owner's single Mail keys: u goes back to the list from an open message and refreshes the list otherwise, n and p step through the open conversation, j and k open the next and previous conversation while a message is open, t opens the tag menu of the open message or of the ticked rows, Shift+C opens a new message in a window of its own. It needs the admin switch \"Single keys for plugins\".",
+  "description": "The owner's single Mail keys: u goes back to the list from an open message and refreshes the list otherwise, n and p step through the open conversation, j and k open the next and previous conversation while a message is open, t opens the tag menu of the open message or of the ticked rows, Shift+C opens a new message in a window of its own, g then t leaves tag: in the search box. It needs the admin switch \"Single keys for plugins\".",
   "type": "hook",
   "permissions": ["ui:keyboard", "email:read"],
   "entrypoint": "index.js"

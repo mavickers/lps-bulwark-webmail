@@ -10,7 +10,10 @@ import { emailKeyFor } from '@/lib/thread-utils';
 import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
 import { setKeyCondition, setKeyState, setKeyStateCheck } from './plugin-keys';
+import { startTagSearch } from './tag-search-box';
 import './tag-search-source';
+
+export { registerMailGoTo } from './tag-search-box';
 
 type Direction = 'next' | 'previous';
 
@@ -75,6 +78,7 @@ export const LPS_PERMS: Readonly<Record<string, Permission | null>> = {
   'lps.openTagMenu': 'email:read',
   'lps.refreshMail': 'email:read',
   'lps.setKeyCondition': 'ui:keyboard',
+  'lps.startTagSearch': 'ui:keyboard',
   'lps.stepConversation': 'email:read',
   'lps.stepMailList': 'email:read',
 };
@@ -108,6 +112,8 @@ export async function dispatchLps(plugin: Pick<InstalledPlugin, 'id'>, method: s
       return refreshMail(method);
     case 'lps.setKeyCondition':
       return setKeyCondition(plugin.id, args[0], args[1]);
+    case 'lps.startTagSearch':
+      return startTagSearch();
     case 'lps.stepConversation':
       return stepConversation(direction(method, args[0]));
     case 'lps.stepMailList':

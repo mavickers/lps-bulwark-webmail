@@ -126,7 +126,7 @@ import { initialLinkSearch, useLiteLinkSegments } from "@/hooks/use-lite-link-se
 import { useMinimisedComposerFlush } from "@/hooks/use-minimised-composer-flush";
 import { MailConversationSkeleton, MailSkeleton } from "@/components/boot-skeleton/mail-skeleton";
 import { useSkeletonLabels } from "@/components/boot-skeleton/use-skeleton-labels";
-import { registerMailReader, registerMailRefresh } from "@/lps/plugin-api";
+import { registerMailGoTo, registerMailReader, registerMailRefresh } from "@/lps/plugin-api";
 import { useMailHistory } from "@/components/mail/use-mail-history";
 import { useReplyDrafts } from "@/components/mail/use-reply-drafts";
 import { MV_CONVERSATION_WAIT_MS, useReaderConversation } from "@/components/mail/use-reader-conversation";
@@ -774,6 +774,7 @@ export function MailApp({ linkSegments: routeSegments }: MailAppProps = {}) {
     }
   }, [client]);
   useEffect(() => registerMailRefresh(handleManualRefresh), [handleManualRefresh]);
+  useEffect(() => registerMailGoTo(keyboardHandlers.onGoToMailbox), [keyboardHandlers]);
   useEffect(() => registerMailReader(mvShell && !!selectedEmail && !cursorOnly && !showComposer && mailShortcutsApply && !inlineApp, stepFrom, (email) => handleEmailSelect(email), keyboardHandlers.onCloseEmail, mvShell && !showComposer ? (email) => { void handleEmailSelect(email, { cursor: true }); setCursorOnly(true); } : null));
 
   // Intercept browser refresh gestures (F5, Ctrl/Cmd+R, pull-to-refresh)

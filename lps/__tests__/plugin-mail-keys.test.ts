@@ -14,8 +14,9 @@ const stepConversation = vi.fn();
 const stepMailList = vi.fn();
 const openTagMenu = vi.fn();
 const openComposeWindow = vi.fn();
+const startTagSearch = vi.fn();
 const error = vi.fn();
-const lps = { closeMessage, openComposeWindow, openTagMenu, refreshMail, setKeyCondition, stepConversation, stepMailList };
+const lps = { closeMessage, openComposeWindow, openTagMenu, startTagSearch, refreshMail, setKeyCondition, stepConversation, stepMailList };
 const context = (over: Record<string, unknown> = {}) => ({ layerOpen: false, path: '/', selectedEmailIds: [], openEmailId: null, ...over });
 const press = (ctx: unknown) => plugin.shortcuts.refresh.handler(ctx);
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -28,6 +29,7 @@ beforeEach(() => {
   stepMailList.mockReset().mockResolvedValue(undefined);
   openTagMenu.mockReset().mockResolvedValue(true);
   openComposeWindow.mockReset().mockResolvedValue(true);
+  startTagSearch.mockReset().mockResolvedValue(true);
   error.mockReset();
   plugin.activate({ lps, toast: { error } });
 });
@@ -37,7 +39,7 @@ describe('plugin lps-mail-keys', () => {
     expect(manifest.id).toBe('lps-mail-keys');
     expect(manifest.permissions).toEqual(['ui:keyboard', 'email:read']);
     expect(Object.fromEntries(Object.entries(plugin.shortcuts).map(([id, sc]) => [id, (sc as { keys: string }).keys]))).toEqual({
-      refresh: 'u', conversationNext: 'n', conversationPrevious: 'p', listNext: 'j', listPrevious: 'k', composeWindow: 'Shift+C', tagMenu: 't',
+      refresh: 'u', conversationNext: 'n', conversationPrevious: 'p', listNext: 'j', listPrevious: 'k', composeWindow: 'Shift+C', tagSearch: 'g t', tagMenu: 't',
     });
   });
 
@@ -95,6 +97,20 @@ describe('plugin lps-mail-keys', () => {
     await settle();
 
     expect(openComposeWindow.mock.calls).toEqual([[]]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('g then t starts the tag search on Mail only, and not under a layer', async () => {
+    plugin.shortcuts.tagSearch.handler(context({ path: '/calendar' }));
+    plugin.shortcuts.tagSearch.handler(context({ layerOpen: true }));
+    plugin.shortcuts.tagSearch.handler(undefined);
+    expect(startTagSearch).not.toHaveBeenCalled();
+
+    startTagSearch.mockRejectedValueOnce(new Error('no session'));
+    plugin.shortcuts.tagSearch.handler(context());
+    await settle();
+
+    expect(startTagSearch.mock.calls).toEqual([[]]);
     expect(error).not.toHaveBeenCalled();
   });
 

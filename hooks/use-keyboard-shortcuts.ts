@@ -44,7 +44,7 @@ export interface KeyboardShortcutHandlers {
 
   /** Mountain View's `x`: put the focused conversation in or out of the selection. */
   onToggleSelection?: () => void;
-  /** Mountain View's `g` sequences: `g` then i / s / t / d / a. */
+  /** Mountain View's `g` sequences: `g` then i / s / n / d / a. */
   onGoToMailbox?: (target: GoToMailboxTarget) => void;
 }
 
@@ -54,7 +54,7 @@ export type GoToMailboxTarget = 'inbox' | 'starred' | 'sent' | 'drafts' | 'all';
 const GO_TO_KEYS: Record<string, GoToMailboxTarget> = {
   i: 'inbox',
   s: 'starred',
-  t: 'sent',
+  n: 'sent',
   d: 'drafts',
   a: 'all',
 };

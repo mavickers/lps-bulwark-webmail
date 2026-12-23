@@ -16,6 +16,8 @@ export function lpsRuntime(callApi: CallApi) {
     refreshMail: () => callApi('lps.refreshMail', []) as Promise<void>,
     /** Limits one of the plugin's keys to a state ('message-open', 'rows-selected') or to a list of states; call it from `activate` and return the promise (ui:keyboard). */
     setKeyCondition: (keyId: string, state: string | string[]) => callApi('lps.setKeyCondition', [keyId, state]) as Promise<void>,
+    /** Puts the focus in the search box, empties it and leaves `tag:`; from a tag view it goes to the Inbox first. Resolves false when no search box is shown (ui:keyboard). */
+    startTagSearch: () => callApi('lps.startTagSearch', []) as Promise<boolean>,
     /** Moves the keyboard focus to the next or previous message of the open conversation (email:read). */
     stepConversation: (direction: Direction) => callApi('lps.stepConversation', [direction]) as Promise<void>,
     /** With a message open, opens the next or previous row of the mail list (email:read). */

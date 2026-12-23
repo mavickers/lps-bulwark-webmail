@@ -50,7 +50,7 @@ beforeEach(() => {
 describe('lps plugin api, host half', () => {
   it('maps lps.refreshMail to email:read, and PERM_PER_METHOD has it', () => {
     expect(LPS_PERMS).toEqual({
-      'lps.closeMessage': 'email:read', 'lps.openComposeWindow': 'ui:keyboard', 'lps.openTagMenu': 'email:read', 'lps.refreshMail': 'email:read', 'lps.setKeyCondition': 'ui:keyboard', 'lps.stepConversation': 'email:read', 'lps.stepMailList': 'email:read',
+      'lps.closeMessage': 'email:read', 'lps.openComposeWindow': 'ui:keyboard', 'lps.openTagMenu': 'email:read', 'lps.refreshMail': 'email:read', 'lps.setKeyCondition': 'ui:keyboard', 'lps.startTagSearch': 'ui:keyboard', 'lps.stepConversation': 'email:read', 'lps.stepMailList': 'email:read',
     });
     expect(PERM_PER_METHOD['lps.refreshMail']).toBe('email:read');
   });
@@ -160,6 +160,25 @@ describe('lps.openComposeWindow', () => {
   it('needs the permission ui:keyboard', async () => {
     await expect(dispatchApiCall(plugin(['email:read']), 'lps.openComposeWindow', [])).rejects.toThrow();
     expect(openNewComposerWindow).not.toHaveBeenCalled();
+  });
+});
+
+describe('lps.startTagSearch', () => {
+  it('answers false when the page has no search box, and needs the permission ui:keyboard', async () => {
+    await expect(call('lps.startTagSearch')).resolves.toBe(false);
+    await expect(dispatchApiCall(plugin(['email:read']), 'lps.startTagSearch', [])).rejects.toThrow();
+  });
+
+  it('leaves tag: in the search box', async () => {
+    const field = document.createElement('input');
+    field.setAttribute('data-search-input', '');
+    document.body.append(field);
+
+    await expect(call('lps.startTagSearch')).resolves.toBe(true);
+    expect(field.value).toBe('tag:');
+    expect(document.activeElement).toBe(field);
+
+    field.remove();
   });
 });
 

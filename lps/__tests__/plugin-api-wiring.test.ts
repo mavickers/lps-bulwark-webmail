@@ -68,6 +68,8 @@ describe('api.lps in the sandbox', () => {
     expect(last()).toMatchObject({ method: 'lps.closeMessage', args: [] });
     void lps.openTagMenu().catch(() => {});
     expect(last()).toMatchObject({ method: 'lps.openTagMenu', args: [] });
+    void lps.startTagSearch().catch(() => {});
+    expect(last()).toMatchObject({ method: 'lps.startTagSearch', args: [] });
     void lps.openComposeWindow().catch(() => {});
     expect(last()).toMatchObject({ method: 'lps.openComposeWindow', args: [] });
   }, 30_000);
@@ -78,7 +80,7 @@ describe('the Mail page registers its refresh', () => {
   it('imports registerMailRefresh and registers handleManualRefresh', () => {
     const source = readFileSync(path.resolve(__dirname, '../../components/mail/mail-app.tsx'), 'utf8');
 
-    expect(source).toContain('import { registerMailReader, registerMailRefresh } from "@/lps/plugin-api";');
+    expect(source).toContain('import { registerMailGoTo, registerMailReader, registerMailRefresh } from "@/lps/plugin-api";');
     expect(source).toContain('useEffect(() => registerMailRefresh(handleManualRefresh), [handleManualRefresh]);');
   });
 
@@ -141,6 +143,17 @@ describe('the Mail page registers its refresh', () => {
     expect(readFileSync(path.resolve(__dirname, '../plugin-api.ts'), 'utf8')).toContain("import './tag-search-source';");
     expect(readFileSync(path.resolve(__dirname, '../tag-search-source.ts'), 'utf8')).toContain('setTagSearchSource(searchTags);');
     expect(readFileSync(path.resolve(__dirname, '../../lib/jmap/search-utils.ts'), 'utf8')).toContain('property === "text" ? tagSearch(raw) : null');
+  });
+
+  it('the Mail page hands over its g then a letter, and the help row names the letters of the table', () => {
+    const page = readFileSync(path.resolve(__dirname, '../../components/mail/mail-app.tsx'), 'utf8');
+    const keys = readFileSync(path.resolve(__dirname, '../../hooks/use-keyboard-shortcuts.ts'), 'utf8');
+    const help = readFileSync(path.resolve(__dirname, '../../lib/keyboard-shortcuts/mail.ts'), 'utf8');
+
+    expect(page).toContain('useEffect(() => registerMailGoTo(keyboardHandlers.onGoToMailbox), [keyboardHandlers]);');
+    expect(keys).toContain("n: 'sent',");
+    expect(keys).toMatch(/GoToMailboxTarget = [^;]*'inbox'[^;]*'all'/);
+    expect(help).toContain('"g → i / s / n / d / a"');
   });
 
   it('the host passes the calling plugin to our dispatcher', () => {

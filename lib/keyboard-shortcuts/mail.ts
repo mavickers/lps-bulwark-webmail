@@ -8,7 +8,7 @@ export const MAIL_SHORTCUTS = {
     { key: "Enter / o", description: "shortcuts.navigation.open_email" },
     { key: "Esc", description: "shortcuts.navigation.close_email" },
     { key: "n", description: "shortcuts.navigation.next_unread" },
-    { key: "g → i / s / t / d / a", description: "shortcuts.navigation.go_to_folder", layout: "mountain-view" },
+    { key: "g → i / s / n / d / a", description: "shortcuts.navigation.go_to_folder", layout: "mountain-view" },
   ],
   // The same keys the toolbar tooltips and message menus show
   // (components/email/message-action-shortcuts.ts). `a`, `#` and `d` still work,
