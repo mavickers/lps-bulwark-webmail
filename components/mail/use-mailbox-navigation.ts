@@ -1,5 +1,6 @@
 "use client";
 
+import { tagSearch } from "@/lps/tag-search";
 import { useShallow } from "zustand/react/shallow";
 import { useTranslations } from "next-intl";
 import { isUnifiedMailboxId, UNIFIED_ROLE_BY_ID, crossViewForId, isCrossViewId } from "@/lib/jmap/types";
@@ -78,7 +79,7 @@ export function useMailboxNavigation({
   // folder keeps the search unless the user chose to reset it.
   const clearSearchIfFolderChangeResets = (sameFolder = false): boolean => {
     // A plugin's list of messages has no folder to follow: another folder ends it (#954).
-    if (!sameFolder && !useSettingsStore.getState().clearSearchOnFolderChange && !isPluginMessageList(searchFilters)) return false;
+    if (!sameFolder && !useSettingsStore.getState().clearSearchOnFolderChange && !isPluginMessageList(searchFilters) && !tagSearch(searchQuery)) return false; // lps: a folder click ends a search with a tag word
     if (isFilterEmpty(searchFilters) && !searchQuery) return false;
     setSearchQuery("");
     clearSearchFilters();

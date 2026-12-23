@@ -11,7 +11,7 @@ type GoTo = (target: 'inbox') => void;
 const FIELD = '[data-search-input]';
 const START = 'tag:';
 // After Enter the vendor's form ends the search in force, and the page draws that; a search started before would be ended with it.
-const AFTER_SUBMIT_MS = 50;
+export const AFTER_SUBMIT_MS = 50;
 // Bulwark has no view of every message, and its "All Mail" is one folder. Every message has a size, so this condition holds for each;
 // the store's offline search knows it too. The chip under the box carries the label and ends the list.
 const ALL_MAIL = { pluginId: 'lps', label: 'All mail', filter: { minSize: 0 } };
@@ -28,8 +28,15 @@ export function registerMailGoTo(go: GoTo | undefined): () => void {
   };
 }
 
+/** Opens the Inbox as `g` then `i` does, which also ends a search with a tag word. Answers false when no Mail page is shown. */
+export function openInbox(): boolean {
+  goTo?.('inbox');
+
+  return goTo !== null;
+}
+
 // A search in a tag view, or in a view such as "All starred", finds only that view's messages: the Inbox is opened first. Answers whether it was.
-function leaveNarrowView(): boolean {
+export function leaveNarrowView(): boolean {
   const { selectedKeyword, crossView } = useEmailStore.getState();
   if (!selectedKeyword && !crossView) return false;
 
