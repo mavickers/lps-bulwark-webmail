@@ -9,7 +9,7 @@ import { composerPopoutsAvailable } from '@/lib/popout/support';
 import { emailKeyFor } from '@/lib/thread-utils';
 import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
-import { setKeyCondition, setKeyState, setKeyStateCheck } from './plugin-keys';
+import { endKeyHold, setKeyCondition, setKeyState, setKeyStateCheck } from './plugin-keys';
 import { startTagSearch } from './tag-search-box';
 import './tag-search-source';
 
@@ -96,6 +96,7 @@ export const LPS_METHODS: ApiMethods = Object.fromEntries(
 
 /** Runs a method of the group; the host has checked the permission before. */
 export async function dispatchLps(plugin: Pick<InstalledPlugin, 'id'>, method: string, args: unknown[]): Promise<unknown> {
+  endKeyHold();
   if (!inUse) {
     inUse = true;
     showStart();

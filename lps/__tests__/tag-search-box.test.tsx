@@ -141,6 +141,52 @@ describe('tag: with nothing after it', () => {
     expect(goTo.mock.calls).toEqual([['all']]);
   });
 
+  it('Enter waits for a search that ends late, and opens nothing when it does not end', () => {
+    act(() => { useEmailStore.setState({ searchQuery: 'invoice' }); });
+    act(() => { startTagSearch(); });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+
+    vi.advanceTimersByTime(500);
+    expect(goTo).not.toHaveBeenCalled();
+
+    act(() => { useEmailStore.setState({ searchQuery: '' }); });
+    vi.advanceTimersByTime(50);
+    expect(goTo.mock.calls).toEqual([['all']]);
+
+    goTo.mockClear();
+    act(() => { useEmailStore.setState({ searchQuery: 'invoice' }); });
+    act(() => { startTagSearch(); });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    vi.advanceTimersByTime(5000);
+    act(() => { useEmailStore.setState({ searchQuery: '' }); });
+    vi.advanceTimersByTime(5000);
+    expect(goTo).not.toHaveBeenCalled();
+  });
+
+  it('Enter on a highlighted row of the suggestion list is left to the list', () => {
+    act(() => { startTagSearch(); });
+    field().setAttribute('aria-activedescendant', 'row-1');
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    vi.advanceTimersByTime(100);
+
+    expect(field().value).toBe('tag:');
+    expect(goTo).not.toHaveBeenCalled();
+  });
+
+  it('stays when the focus moves into the suggestion list', () => {
+    act(() => { startTagSearch(); });
+    const list = document.createElement('div');
+    list.id = field().getAttribute('aria-controls')!;
+    const button = document.createElement('button');
+    list.append(button);
+    document.body.append(list);
+
+    fireEvent.blur(field(), { relatedTarget: button });
+    expect(field().value).toBe('tag:');
+
+    list.remove();
+  });
+
   it('is found with upper case and spaces around it too', () => {
     type('  TAG: ');
     fireEvent.blur(field());

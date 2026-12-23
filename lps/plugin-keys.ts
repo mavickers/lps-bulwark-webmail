@@ -65,6 +65,9 @@ const stateNow: Record<KeyState, boolean> = { 'message-open': false, 'rows-selec
 export const GO_TO_LETTERS = new Set(['i', 's', 'n', 'd', 'a']);
 export const GO_TO_MS = 1500;
 let goKey: { at: number } | null = null;
+// Until when the keys after a sequence are held; the longest wait for a plugin's call.
+const KEY_HOLD_MS = 1000;
+let heldUntil = 0;
 // A state that is worked out at the key press, because no page reports each of its changes.
 const stateChecks: Partial<Record<KeyState, () => boolean>> = {};
 
@@ -200,7 +203,11 @@ function hasGoToKeys(): boolean {
   return useSettingsStore.getState().interfaceLayout === 'mountain-view';
 }
 
-if (typeof window !== 'undefined') window.addEventListener('keydown', noteGoKey, true);
+if (typeof window !== 'undefined') {
+  // The hold first: a held key starts no wait and reaches no binding.
+  window.addEventListener('keydown', holdKey, true);
+  window.addEventListener('keydown', noteGoKey, true);
+}
 
 function afterGoKey(): boolean {
   return goKey !== null && Date.now() - goKey.at <= GO_TO_MS;
@@ -223,8 +230,25 @@ function isSequenceSecond(combo: ParsedKey): boolean {
 export function matchesKeySequence(ev: Pick<KeyboardEvent, 'key' | 'code' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey'>, combo: ParsedKey): boolean {
   const letter = sequenceLetter(combo);
   if (letter === null || !afterGoKey() || ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.altKey) return false;
+  if (shortcutKey(ev) !== letter) return false;
 
-  return shortcutKey(ev) === letter;
+  // Its handler runs in the plugin's frame and acts a moment later. A letter typed in between would be a Mail key on the cursor row (`e` archives it).
+  heldUntil = Date.now() + KEY_HOLD_MS;
+
+  return true;
+}
+
+/** The plugin's call has arrived at the host: the keys after a sequence are no longer held. */
+export function endKeyHold(): void {
+  heldUntil = 0;
+}
+
+// Keys outside a field, while a sequence's handler is on its way: taken from the app and from the plugins, and lost.
+function holdKey(e: KeyboardEvent): void {
+  if (Date.now() >= heldUntil || e.ctrlKey || e.metaKey || e.altKey || isEditableEventTarget(e)) return;
+
+  e.preventDefault();
+  e.stopImmediatePropagation();
 }
 
 /** Key press: whether to pass over this binding. A single key is passed over while switched off, a key with a condition outside its state, the second key of `g` then a letter. */

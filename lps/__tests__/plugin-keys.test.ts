@@ -9,7 +9,7 @@ import { useSettingsStore } from '@/stores/settings-store';
 import { useEmailStore } from '@/stores/email-store';
 import { usePluginStore } from '@/stores/plugin-store';
 import type { InstalledPlugin } from '@/lib/plugin-types';
-import { GO_TO_LETTERS, GO_TO_MS, pluginKeyRecords, setKeyCondition, setKeyState, setKeyStateCheck } from '@/lps/plugin-keys';
+import { endKeyHold, GO_TO_LETTERS, GO_TO_MS, pluginKeyRecords, setKeyCondition, setKeyState, setKeyStateCheck } from '@/lps/plugin-keys';
 
 function instance(pluginId: string) {
   return { pluginId, invokeHook: vi.fn(async () => undefined) } as unknown as SandboxInstance & { invokeHook: ReturnType<typeof vi.fn> };
@@ -433,6 +433,7 @@ describe('a key declared as g then a letter', () => {
     useSettingsStore.setState({ interfaceLayout: 'default' });
     setKeyState('message-open', false);
     vi.useRealTimers();
+    endKeyHold();
     key('x');
     await later();
   });
@@ -480,8 +481,47 @@ describe('a key declared as g then a letter', () => {
     await later();
     expect(hooks()).toEqual(['shortcut:tagSearch']);
 
+    endKeyHold();
     key('t');
     expect(hooks()).toEqual(['shortcut:tagSearch', 'shortcut:tag']);
+  });
+
+  it('holds the keys outside a field until the plugin\'s call arrives, for 1 second at most', async () => {
+    setKeyState('message-open', true);
+    const seen = vi.fn();
+    window.addEventListener('keydown', seen);
+    key('g');
+    key('t');
+    seen.mockClear();
+
+    const held = key('e');
+    expect(held.defaultPrevented).toBe(true);
+    expect(seen).not.toHaveBeenCalled();
+    expect(key('t').defaultPrevented).toBe(true);
+    expect(hooks()).toEqual(['shortcut:tagSearch']);
+
+    // In a field the key is typing, and a key with Ctrl is the browser's.
+    const field = document.createElement('input');
+    document.body.append(field);
+    const typed = new KeyboardEvent('keydown', { key: 'e', bubbles: true, cancelable: true });
+    field.dispatchEvent(typed);
+    expect(typed.defaultPrevented).toBe(false);
+    expect(key('r', { ctrlKey: true }).defaultPrevented).toBe(false);
+    field.remove();
+
+    endKeyHold();
+    seen.mockClear();
+    expect(key('e').defaultPrevented).toBe(false);
+    expect(seen).toHaveBeenCalledTimes(1);
+
+    vi.useFakeTimers();
+    key('g');
+    key('t');
+    vi.advanceTimersByTime(999);
+    expect(key('e').defaultPrevented).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(key('e').defaultPrevented).toBe(false);
+    window.removeEventListener('keydown', seen);
   });
 
   it('does nothing outside the layout with the search bar on top, and with single keys switched off', async () => {
