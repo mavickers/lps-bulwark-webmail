@@ -28,6 +28,8 @@ const client = { id: 'client' };
 const allMail = () => advancedSearch.mock.calls.map(() => { const s = useEmailStore.getState(); return [s.searchQuery, s.searchMailboxId, s.searchFilters.pluginFilter]; });
 const ALL = ['', '', { pluginId: 'lps', label: 'All mail', filter: { minSize: 0 } }];
 let takeBack: () => void;
+// A page whose search does not end when the emptied box loses the focus.
+let keepsSearch = false;
 
 // As the Mail page: the box shows the store's search, and a change of the box goes to the store.
 function Box() {
@@ -36,7 +38,7 @@ function Box() {
   return (
     <SearchBox
       value={value}
-      onChange={(v) => { onChange(v); useEmailStore.setState({ searchQuery: v }); }}
+      onChange={(v) => { onChange(v); if (v || !keepsSearch) useEmailStore.setState({ searchQuery: v }); }}
       onSubmit={onSubmit}
       onClear={() => { onClear(); useEmailStore.setState({ searchQuery: '' }); }}
       onSelectContact={() => {}}
@@ -66,6 +68,7 @@ beforeEach(() => {
   render(<Box />);
 });
 afterEach(() => {
+  keepsSearch = false;
   takeBack();
   vi.useRealTimers();
 });
@@ -156,6 +159,7 @@ describe('tag: with nothing after it', () => {
   });
 
   it('Enter waits for a search that ends late, and opens nothing when it does not end', () => {
+    keepsSearch = true;
     act(() => { useEmailStore.setState({ searchQuery: 'invoice' }); });
     act(() => { startTagSearch(); });
     fireEvent.keyDown(field(), { key: 'Enter' });
