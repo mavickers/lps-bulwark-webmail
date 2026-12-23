@@ -27,6 +27,16 @@ export function registerMailGoTo(go: GoTo | undefined): () => void {
   };
 }
 
+// A search in a tag view, or in a view such as "All starred", finds only that view's messages: the Inbox is opened first. Answers whether it was.
+function leaveNarrowView(): boolean {
+  const { selectedKeyword, crossView } = useEmailStore.getState();
+  if (!selectedKeyword && !crossView) return false;
+
+  goTo?.('inbox');
+
+  return true;
+}
+
 function searchField(): HTMLInputElement | null {
   return Array.from(document.querySelectorAll<HTMLInputElement>(FIELD)).find((el) => !el.disabled && !el.closest('[inert], [hidden]')) ?? null;
 }
@@ -57,13 +67,9 @@ function afterSearchEnded(then: () => void): void {
 export function goToAllMail(): boolean {
   if (!useAuthStore.getState().client) return false;
 
-  if (useEmailStore.getState().selectedKeyword) {
-    // The page opens the Inbox and loads it; the list is started after that, or it would be the tag's.
-    goTo?.('inbox');
-    setTimeout(showAllMail, AFTER_SUBMIT_MS);
-  } else {
-    showAllMail();
-  }
+  // The page opens the Inbox and loads it; the list is started after that, or it would be the view's.
+  if (leaveNarrowView()) setTimeout(showAllMail, AFTER_SUBMIT_MS);
+  else showAllMail();
 
   return true;
 }
@@ -91,12 +97,15 @@ export function startTagSearch(): boolean {
   const field = searchField();
   if (!field) return false;
 
-  // A search in a tag view finds only the messages that have that tag too.
-  if (useEmailStore.getState().selectedKeyword) goTo?.('inbox');
+  const fill = () => {
+    setText(field, START);
+    field.setSelectionRange(START.length, START.length);
+  };
 
   field.focus();
-  setText(field, START);
-  field.setSelectionRange(START.length, START.length);
+  // The page may end a search in force as it opens the Inbox, and the box then takes the ended search's text: `tag:` is set after that.
+  if (leaveNarrowView()) setTimeout(() => { if (document.activeElement === field) fill(); }, AFTER_SUBMIT_MS);
+  else fill();
 
   return true;
 }
@@ -126,7 +135,7 @@ function onEnter(e: KeyboardEvent): void {
   setTimeout(() => {
     // The box gives up the focus, so `j` and `k` work in the list at once.
     if (document.activeElement === field) field.blur();
-    afterSearchEnded(showAllMail);
+    afterSearchEnded(goToAllMail);
   }, 0);
 }
 

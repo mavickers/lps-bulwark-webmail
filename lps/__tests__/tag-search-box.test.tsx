@@ -62,7 +62,8 @@ beforeEach(() => {
   advancedSearch.mockClear();
   useAuthStore.setState({ client: client as never });
   useSearchHistoryStore.setState({ recentSearches: [] });
-  useEmailStore.setState({ searchQuery: '', selectedKeyword: null, searchMailboxId: 'folder-1', advancedSearch: advancedSearch as never });
+  goTo.mockReset();
+  useEmailStore.setState({ searchQuery: '', selectedKeyword: null, crossView: null as never, searchMailboxId: 'folder-1', advancedSearch: advancedSearch as never });
   useEmailStore.getState().clearSearchFilters();
   takeBack = registerMailGoTo(goTo);
   render(<Box />);
@@ -94,9 +95,24 @@ describe('g then t', () => {
   });
 
   it('goes to the Inbox first when a tag view is open', () => {
-    useEmailStore.setState({ selectedKeyword: 'work' });
+    act(() => { useEmailStore.setState({ selectedKeyword: 'work', searchQuery: 'invoice' }); });
+    // As the page: opening the Inbox from its own tag view ends the search in force.
+    goTo.mockImplementation(() => useEmailStore.setState({ selectedKeyword: null, searchQuery: '' }));
 
     act(() => { startTagSearch(); });
+    expect(goTo.mock.calls).toEqual([['inbox']]);
+    expect(document.activeElement).toBe(field());
+
+    act(() => { vi.advanceTimersByTime(50); });
+    expect(field().value).toBe('tag:');
+    expect(field().selectionStart).toBe(4);
+  });
+
+  it('goes to the Inbox first from a view such as All starred', () => {
+    useEmailStore.setState({ crossView: 'starred' as never });
+
+    act(() => { startTagSearch(); });
+    act(() => { vi.advanceTimersByTime(50); });
 
     expect(goTo.mock.calls).toEqual([['inbox']]);
     expect(field().value).toBe('tag:');
@@ -234,6 +250,19 @@ describe('tag: with nothing after it', () => {
     expect(field().value).toBe('tag:');
 
     list.remove();
+  });
+
+  it('Enter in a tag view opens the Inbox before every message is listed', () => {
+    act(() => { useEmailStore.setState({ selectedKeyword: 'work' }); });
+    type('tag:');
+    enter();
+
+    vi.advanceTimersByTime(50);
+    expect(goTo.mock.calls).toEqual([['inbox']]);
+    expect(advancedSearch).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(50);
+    expect(allMail()).toEqual([ALL]);
   });
 
   it('is found with upper case and spaces around it too', () => {
