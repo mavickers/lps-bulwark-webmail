@@ -1,7 +1,7 @@
 import { AuthenticationResults } from './jmap/types';
-import { parseUnsubscribeUrls } from './validation';
+import { parseUnsubscribeMailto, parseUnsubscribeUrls } from './validation';
 import { toAsciiDomain } from './idn';
-import { trustedAuthservIds } from './trusted-authserv';
+import { stalwartSpamHeaders, trustedAuthservIds } from './trusted-authserv';
 
 type SpfResult = 'pass' | 'fail' | 'softfail' | 'neutral' | 'none' | 'temperror' | 'permerror';
 type SpfEntry = NonNullable<NonNullable<AuthenticationResults['spf']>['all']>[number];
@@ -86,7 +86,10 @@ export function hasAlignedAuthenticationPass(auth: AuthenticationResults | undef
 
 function domainOf(address: string): string | undefined {
   const domain = address.slice(address.lastIndexOf('@') + 1).trim().toLowerCase().replace(/\.$/, '');
-  return /^[^\s<>@]+\.[^\s<>@]+$/.test(domain) ? domain : undefined;
+  // A dot with something on both sides, and nothing that can't be in a
+  // domain; two checks, as one pattern splits a long name at every dot.
+  const dot = domain.indexOf('.', 1);
+  return /^[^\s<>@]+$/.test(domain) && dot > 0 && dot < domain.length - 1 ? domain : undefined;
 }
 
 /**
@@ -208,6 +211,28 @@ function receivedByAuthservHost(received: string, results: string | undefined): 
 }
 
 /**
+ * A header value with each comment, nested ones included, replaced by a
+ * space. A bracket without its partner stays, with what follows it. One pass:
+ * the line's length decides the cost, not how deep its comments nest.
+ */
+function withoutComments(value: string): string {
+  const out: string[] = [];
+  const opened: number[] = [];
+  for (const ch of value) {
+    if (ch === '(') {
+      opened.push(out.length);
+      out.push(ch);
+    } else if (ch === ')' && opened.length > 0) {
+      out.length = opened.pop() as number;
+      out.push(' ');
+    } else {
+      out.push(ch);
+    }
+  }
+  return out.join('');
+}
+
+/**
  * What a Received line says of itself, with its comments and its date left
  * out (a HELO name, a reverse DNS name or an ASN name in a comment can spell
  * anything): whether it has a `from` clause, which a server writes when it
@@ -216,11 +241,7 @@ function receivedByAuthservHost(received: string, results: string | undefined): 
  */
 function receivedClauses(value: string): { from: boolean; by?: string } {
   const end = value.lastIndexOf(';');
-  let text = end >= 0 ? value.slice(0, end) : value;
-  for (let previous = ''; previous !== text;) {
-    previous = text;
-    text = text.replace(/\([^()]*\)/g, ' ');
-  }
+  const text = withoutComments(end >= 0 ? value.slice(0, end) : value);
   const by = /(?:^|\s)by\s+([^\s;]+)/i.exec(text)?.[1];
   return {
     from: /^\s*from\s/i.test(text),
@@ -313,8 +334,7 @@ function resultsOnReceipt(above: readonly string[], results: string, trusted: re
  * can as well write a Received line above it that passes trustedHop, so
  * this lets no forgery through that the rule above would stop.
  *
- * This only catches a forged header on its own. Stalwart (0.16 and 1.0)
- * keeps both headers when a signed-in user writes them into a mail they
+ * This only catches a forged header on its own. Stalwart keeps both headers when a signed-in user writes them into a mail they
  * submit over JMAP, and adds nothing above them, so a forged Received line
  * followed by a forged "dkim=pass" arrives exactly like mail from outside.
  * Only the server can tell them apart.
@@ -330,6 +350,86 @@ export function authenticationResultsOnReceipt(
     .map((header) => header.value);
   const receipt = headers.slice(index + 1).find((header) => header.name.toLowerCase() === 'received')?.value;
   return resultsOnReceipt(above, headers[index].value, trusted, receipt);
+}
+
+/**
+ * Whether a Received line records the receiving server itself taking the
+ * message in from outside: Stalwart's own SMTP/LMTP receipt line, or a server
+ * in the trusted list (TRUSTED_AUTHSERV_IDS), never an authenticated
+ * submission.
+ */
+function receivingServerReceipt(received: string, trusted: ReadonlySet<string>): boolean {
+  if (SUBMISSION_PROTOCOL_RE.test(received)) return false;
+  return stalwartReceivedHost(received) !== undefined || trustedReceipt(received, trusted);
+}
+
+/**
+ * Whether the header at `index` belongs to the block Stalwart's SMTP DATA
+ * handler writes below its own Received line. The order there is fixed:
+ * Received, Authentication-Results, Received-SPF, X-Spam-Result, X-Spam-AI
+ * (only when the AI classifier ran), X-Spam-Score, then Return-Path and the
+ * message as the sender wrote it. The sender's own headers start in the same
+ * stretch, above the next hop's Received line, so the stretch alone proves
+ * nothing. What does:
+ *
+ * - The block follows Received with nothing else in between, and a sender's
+ *   header only comes after all of it. An X-Spam-AI below X-Spam-Score is the
+ *   sender's, also when the classifier didn't run.
+ * - X-Spam-Status stands above Received, where a sender can't write. Stalwart
+ *   adds it on delivery only while its spam filter is on; without the filter
+ *   a complete block may be the sender's.
+ *
+ * Left open: a server that has the filter on but skips it for some senders,
+ * and adds no Return-Path, passes on a block those senders wrote. And a
+ * signed-in user of the same server can write the whole top of a message, as
+ * with authenticationResultsOnReceipt.
+ */
+function inStalwartSpamBlock(headers: readonly { name: string; value: string }[], receivedIndex: number, index: number): boolean {
+  const receipt = headers[receivedIndex].value;
+  if (SUBMISSION_PROTOCOL_RE.test(receipt) || stalwartReceivedHost(receipt) === undefined) return false;
+  const nameAt = (at: number) => headers[at]?.name?.toLowerCase();
+  const above = headers.slice(0, receivedIndex).map((header) => header?.name?.toLowerCase());
+  if (!above.includes('x-spam-status') || above.includes('x-spam-result')) return false;
+  let at = receivedIndex + 1;
+  if (nameAt(at) === 'authentication-results') {
+    if (!receivedByAuthservHost(receipt, headers[at].value)) return false;
+    at++;
+  }
+  if (nameAt(at) === 'received-spf') at++;
+  const first = at;
+  if (nameAt(at) !== 'x-spam-result') return false;
+  at++;
+  if (nameAt(at) === 'x-spam-ai') at++;
+  return nameAt(at) === 'x-spam-score' && index >= first && index <= at;
+}
+
+/**
+ * The value of the topmost `headerName` header when the receiving server wrote
+ * it on delivery, or undefined (#2144). Unlike Authentication-Results, spam
+ * headers carry no server hostname, so only their position separates them from
+ * headers the sender added: the topmost occurrence must sit above the
+ * message's topmost Received line, and that Received line must be the
+ * receiving server's own receipt from outside (Stalwart or a server in
+ * TRUSTED_AUTHSERV_IDS, not an authenticated submission), or in the block
+ * Stalwart writes right below that line, when the admin lets that block count
+ * (inStalwartSpamBlock, #2260). Takes the headers in message order.
+ */
+export function spamHeaderOnReceipt(
+  headers: readonly { name: string; value: string }[],
+  headerName: string,
+  trusted: readonly string[] = trustedAuthservIds(),
+  blockCounts: boolean = stalwartSpamHeaders(),
+): string | undefined {
+  const target = headerName.toLowerCase();
+  const index = headers.findIndex((header) => header?.name?.toLowerCase() === target);
+  if (index < 0) return undefined;
+  const receivedIndex = headers.findIndex((header) => header?.name?.toLowerCase() === 'received');
+  const receipt = headers[receivedIndex]?.value;
+  if (!receipt) return undefined;
+  const written = index < receivedIndex
+    ? receivingServerReceipt(receipt, new Set(trusted))
+    : blockCounts && inStalwartSpamBlock(headers, receivedIndex, index);
+  return written ? headers[index].value || undefined : undefined;
 }
 
 /**
@@ -679,52 +779,6 @@ export function parseSpamScore(header: string): { score: number; status: string 
 }
 
 /**
- * Parse Received headers to extract mail routing path
- */
-interface ReceivedHeaderInfo {
-  from: string;
-  by: string;
-  timestamp?: string;
-  protocol?: string;
-  id?: string;
-}
-
-export function parseReceivedHeaders(headers: string[]): ReceivedHeaderInfo[] {
-  const path: ReceivedHeaderInfo[] = [];
-
-  for (const header of headers) {
-    const fromMatch = header.match(/from\s+([^\s]+)(?:\s+\([^)]+\))?/);
-    const byMatch = header.match(/by\s+([^\s]+)/);
-    const dateMatch = header.match(/;\s+(.+)$/);
-    const protoMatch = header.match(/with\s+(\w+)/);
-    const idMatch = header.match(/id\s+([^\s;]+)/);
-
-    if (fromMatch || byMatch) {
-      path.push({
-        from: fromMatch?.[1] || 'unknown',
-        by: byMatch?.[1] || 'unknown',
-        timestamp: dateMatch?.[1],
-        protocol: protoMatch?.[1],
-        id: idMatch?.[1]
-      });
-    }
-  }
-
-  return path;
-}
-
-/**
- * Format bytes to human readable size
- */
-export function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
-}
-
-/**
  * Get security status color and icon based on result
  */
 export function getSecurityStatus(result?: string): {
@@ -787,6 +841,40 @@ export function parseSpamLLM(header: string): { verdict: string; explanation: st
 }
 
 /**
+ * Parse X-Spam-AI, the AI verdict header of current Stalwart releases, into the
+ * same verdict and explanation as X-Spam-LLM. Format:
+ * "phishing; p=0.93; confidence=0.88; model=qwen3-8b; tier=1", optionally with
+ * reason="..." at the end. The verdict is the category ("Unsolicited sales");
+ * the explanation is the reason, or empty. A failed lookup
+ * ('error; tier=1; error="..."') gives no verdict.
+ */
+export function parseSpamAI(header: string): { verdict: string; explanation: string } | null {
+  const parts = header.replace(/\r?\n/g, '').split(';').map((part) => part.trim());
+  const category = (parts[0] ?? '').toLowerCase();
+  if (!/^[\w.:/@+-]+$/.test(category) || category === 'error') return null;
+  const reason = parts.find((part) => /^reason=/i.test(part));
+  const words = category.replace(/_/g, ' ');
+  return {
+    verdict: words.charAt(0).toUpperCase() + words.slice(1),
+    explanation: reason ? reason.slice(7).replace(/^"|"$/g, '').replace(/\s+/g, ' ').trim() : '',
+  };
+}
+
+const AI_VERDICTS_OK = new Set(['LEGITIMATE', 'TRANSACTIONAL', 'NEWSLETTER']);
+const AI_VERDICTS_SPAM = new Set(['SPAM', 'PHISHING', 'MALWARE', 'BULK SPAM']);
+
+/**
+ * How to colour an AI verdict: X-Spam-LLM's LEGITIMATE / SPAM / SUSPICIOUS,
+ * and the default categories of X-Spam-AI. Anything else is a warning.
+ */
+export function spamVerdictTone(verdict: string): 'ok' | 'spam' | 'warning' {
+  const key = verdict.toUpperCase();
+  if (AI_VERDICTS_OK.has(key)) return 'ok';
+  if (AI_VERDICTS_SPAM.has(key)) return 'spam';
+  return 'warning';
+}
+
+/**
  * Extract list headers (List-Unsubscribe, List-Id, etc.)
  */
 interface ListHeaders {
@@ -809,12 +897,26 @@ export function extractListHeaders(headers: Record<string, string | string[]>): 
       : headers['List-Id'];
   }
 
-  if (headers['List-Unsubscribe']) {
-    const unsub = Array.isArray(headers['List-Unsubscribe'])
-      ? headers['List-Unsubscribe'][0]
-      : headers['List-Unsubscribe'];
+  const firstHeader = (name: string) => {
+    const key = Object.keys(headers).find(k => k.toLowerCase() === name);
+    if (!key) return;
+    const value = headers[key];
+    return Array.isArray(value) ? value[0] : value;
+  };
 
+  const unsub = firstHeader('list-unsubscribe');
+  if (unsub) {
     const parsed = parseUnsubscribeUrls(unsub);
+    // Opening an RFC 8058 endpoint issues a GET, which some senders reject.
+    // Prefer the existing confirmed email flow when the sender offers both.
+    if (
+      parsed.http?.startsWith('https://') &&
+      parsed.mailto &&
+      firstHeader('list-unsubscribe-post')?.trim() === 'List-Unsubscribe=One-Click' &&
+      parseUnsubscribeMailto(parsed.mailto)
+    ) {
+      parsed.preferred = 'mailto';
+    }
     if (parsed.preferred) {
       result.listUnsubscribe = parsed;
     }

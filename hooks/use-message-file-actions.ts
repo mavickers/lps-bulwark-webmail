@@ -5,7 +5,9 @@ import { useTranslations } from "next-intl";
 import { create } from "zustand";
 import { useAuthStore } from "@/stores/auth-store";
 import { useAccountStore } from "@/stores/account-store";
-import { useEmailStore, resolveEmailBlobContext, type EmailBlobContext } from "@/stores/email-store";
+import { useEmailStore } from "@/stores/email-store";
+import { resolveEmailBlobContext } from "@/stores/email/routing";
+import { type EmailBlobContext } from "@/stores/email/types";
 import { useSettingsStore } from "@/stores/settings-store";
 import { toast } from "@/stores/toast-store";
 import { emailExportFilename, DEFAULT_EMAIL_TEMPLATE } from "@/lib/download-filename";
@@ -56,7 +58,9 @@ export function useSaveEmails(): (emails: Email[], followUp?: ExportFollowUp, so
     if (items.length === 0) return;
     // The device policy of each message's account (Organisation > Devices); refused,
     // nothing is saved, and the message is not archived or deleted either.
-    if (items.some(({ email }) => !downloadAllowed("export", email))) return;
+    // A conversation can hold an unstamped message from a different login.
+    const capturedLogin = emails.length === 1 ? source?.clientAccountId : undefined;
+    if (items.some(({ email }) => !downloadAllowed("export", capturedLogin ?? email))) return;
     // Decided before anything is awaited: in a browser the download starts in the click's
     // own task, as it did before the desktop app's Save dialog existed.
     const native = nativeSaveAvailable() ? await saveMessagesNatively(items.map(({ email, context }) => ({
@@ -119,15 +123,18 @@ export const usePrintRequestStore = create<{
   setRequest: (request) => set({ request }),
 }));
 
+/** Reserve the print window in the click, before the reader has loaded its content. */
+export function openEmailPrintWindow(subject?: DeviceSubject): Window | null {
+  const win = canPrint(subject) ? openPrintWindow() : null;
+  // See the reader's print: no opener for a document the sender shaped.
+  if (win) win.opener = null;
+  return win;
+}
+
 /** Opens the print window now (in the click) and asks the reader to fill it. */
 export function requestPrint(key: string, subject?: DeviceSubject): boolean {
-  // Not under the device policy "No printing".
-  if (!canPrint(subject)) return false;
-  // In the desktop app a hidden window, shown in the app's own print preview.
-  const win = openPrintWindow();
+  const win = openEmailPrintWindow(subject);
   if (!win) return false;
-  // See the reader's print: no opener for a document the sender shaped.
-  win.opener = null;
   const previous = usePrintRequestStore.getState().request;
   if (previous && previous.win !== win && !previous.win.closed) previous.win.close();
   usePrintRequestStore.getState().setRequest({ key, win });

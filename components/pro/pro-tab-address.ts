@@ -1,8 +1,9 @@
-import { buildMailPath } from "@/lib/deep-links";
+import { buildFolderRef, buildMailPath, matchSurface } from "@/lib/deep-links";
 import type { EmailDragSource } from "@/lib/email-drag-payload";
 import type { Email, Mailbox } from "@/lib/jmap/types";
 import { useAuthStore } from "@/stores/auth-store";
-import { emailLinkSource, listRowSource, useEmailStore } from "@/stores/email-store";
+import { useEmailStore } from "@/stores/email-store";
+import { emailLinkSource, listRowSource } from "@/stores/email/routing";
 import type { ProEmailTabData, ProFolderTabData } from "@/stores/pro-tab-store";
 import { tabLogin, tabLoginClient } from "./pro-tab-login";
 
@@ -41,7 +42,15 @@ export function droppedFolderTab(payload: { mailboxId: string; name: string; acc
 /** The address of the Mail tab: its folder, or the message open in it. */
 export function mailTabPath(mailboxId: string | null, open: Email | null, mailboxes: Mailbox[]): string {
   if (!open) return buildMailPath({ mailboxId, emailId: null, threadId: null }, mailboxes);
-  return buildMailPath({ mailboxId, emailId: open.id, threadId: null, ...emailLinkSource(open) }, mailboxes);
+  const path = buildMailPath({ mailboxId, emailId: open.id, threadId: null, ...emailLinkSource(open) }, mailboxes);
+  if (!mailboxId) return path;
+  // The Mail tab names the folder too: this address is the list's view state
+  // (the message open beside it), not a message permalink, and a reload tells
+  // the two apart by that folder (#2239).
+  const [base, search] = path.split('?');
+  const params = new URLSearchParams(search);
+  params.set('folder', buildFolderRef(mailboxId, mailboxes));
+  return `${base}?${params.toString()}`;
 }
 
 /**
@@ -73,4 +82,16 @@ export function droppedEmailTabs(sources: EmailDragSource[], fallbackTitle: stri
     });
   }
   return tabs;
+}
+
+/**
+ * Where turning the Pro interface off lands: the address the focused tab
+ * wrote when it names that tab's page (Settings > Appearance, a calendar
+ * day), else `fallback`, its surface. The bare surface opened Settings on
+ * the tab stored last, not the one the switch is on.
+ */
+export function standardPathLeavingPro(kind: string | undefined, fallback: string): string {
+  const here = matchSurface(window.location.pathname);
+  if (!kind || here?.surface !== kind || here.segments.length === 0) return fallback;
+  return `${window.location.pathname}${window.location.search}`;
 }

@@ -4,14 +4,12 @@ import { useLocale, useTranslations } from 'next-intl';
 import { Avatar } from '@/components/ui/avatar';
 import { LinkifiedText } from '@/components/ui/linkified-text';
 import { Lock, RotateCcw, Trash2 } from '@/components/icons';
-import { cn } from '@/lib/utils';
+import { cn } from '@/lib/cn';
 import type { NoteEntry } from '@/lib/team-mailboxes/note-format';
 import type { PendingNote } from '@/stores/team-mailbox-store';
 
-/** A person's name as notes show it: the name, else the address's local part. */
-export function displayName(author: { name?: string; email: string }): string {
-  return author.name?.trim() || author.email.split('@')[0];
-}
+import { displayName } from './display-name';
+export { displayName };
 
 /** "14:02" today, else "20 Nov, 14:02" (with the year when it isn't this year). */
 export function noteTime(at: number, locale: string, now = Date.now()): string {

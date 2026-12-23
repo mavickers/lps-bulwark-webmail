@@ -5,6 +5,9 @@
 import type { InstalledPlugin, OutgoingEmail } from '../plugin-types';
 import { cleanOutgoingKeywords } from '../outgoing/outgoing-keywords';
 import { pluginHasPermission } from './permissions';
+import { isPlainRecord } from './host-api-input';
+import { originInHttpOrigins } from './http-origins';
+import { cleanPluginSubject } from './host-api-composer';
 
 /** onBeforeEmailSend without the text of attachments, for a plugin that may not read files. */
 function withoutTextExcerpts(email: OutgoingEmail): OutgoingEmail {
@@ -21,39 +24,31 @@ function withoutTextExcerpts(email: OutgoingEmail): OutgoingEmail {
 
 export function hookArgsFor(plugin: InstalledPlugin, hookName: string, args: unknown[]): unknown[] {
   if (hookName === 'onBeforeEmailSend' && !pluginHasPermission(plugin, 'email:blob-read') && args[0]) {
-    return [withoutTextExcerpts(args[0] as OutgoingEmail), ...args.slice(1)];
+    args = [withoutTextExcerpts(args[0] as OutgoingEmail), ...args.slice(1)];
+  }
+  // Only a plugin that may change the draft's subject may replace it at send.
+  if (hookName === 'onBeforeEmailSend' && !pluginHasPermission(plugin, 'compose:write') && isPlainRecord(args[0]) && 'canReplaceSubject' in args[0]) {
+    const { canReplaceSubject: _omit, ...email } = args[0];
+    void _omit;
+    args = [email, ...args.slice(1)];
   }
   return args;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /**
- * Whether `url` is on an origin of the plugin's httpOrigins, by the rules
- * api.http.fetch uses (host-api.ts): https only, the same port, and
- * `https://*.example.org` for exactly one more label.
+ * A send check's `{ subject }`, cleaned as api.composer.setSubject cleans
+ * one; one that isn't a valid subject stops the send. Where the send didn't
+ * offer it, or the plugin lacks compose:write, it is left out and the
+ * message goes with its own subject, as on a host without the offer.
  */
-function originInHttpOrigins(url: URL, httpOrigins: readonly string[]): boolean {
-  if (url.protocol !== 'https:') return false;
-  for (const entry of httpOrigins) {
-    let parsed: URL;
-    try { parsed = new URL(entry.replace('*.', '')); } catch { continue; }
-    if (parsed.protocol !== 'https:') continue;
-    if ((url.port || '') !== (parsed.port || '')) continue;
-    if (entry.includes('*.')) {
-      const suffix = '.' + parsed.hostname.toLowerCase();
-      const host = url.hostname.toLowerCase();
-      if (host.endsWith(suffix)) {
-        const prefix = host.slice(0, host.length - suffix.length);
-        if (prefix.length > 0 && !prefix.includes('.')) return true;
-      }
-    } else if (url.hostname.toLowerCase() === parsed.hostname.toLowerCase()) {
-      return true;
-    }
+function subjectAnswerFor(plugin: InstalledPlugin, args: unknown[], result: unknown): unknown {
+  if (!isPlainRecord(result) || !('subject' in result)) return result;
+  const offered = isPlainRecord(args[0]) && args[0].canReplaceSubject === true;
+  if (!offered || !pluginHasPermission(plugin, 'compose:write')) {
+    console.warn(`[plugin:${plugin.id}] onBeforeEmailSend: this send does not take a subject (see canReplaceSubject); left as it was`);
+    return undefined;
   }
-  return false;
+  return { subject: cleanPluginSubject('onBeforeEmailSend', result.subject) };
 }
 
 /**
@@ -87,7 +82,8 @@ function avatarAnswerFor(plugin: InstalledPlugin, result: unknown): unknown {
  */
 export function hookResultFor(plugin: InstalledPlugin, hookName: string, args: unknown[], result: unknown): unknown {
   if (hookName === 'onAvatarResolve') return avatarAnswerFor(plugin, result);
-  if (hookName !== 'onTransformOutgoingEmail' || !isRecord(result) || !isRecord(args[0])) return result;
+  if (hookName === 'onBeforeEmailSend') return subjectAnswerFor(plugin, args, result);
+  if (hookName !== 'onTransformOutgoingEmail' || !isPlainRecord(result) || !isPlainRecord(args[0])) return result;
   const before = args[0] as unknown as OutgoingEmail;
   const next: Record<string, unknown> = { ...result };
   if (before.composerId === undefined) delete next.composerId;

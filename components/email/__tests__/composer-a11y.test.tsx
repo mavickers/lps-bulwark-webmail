@@ -167,7 +167,7 @@ vi.mock('@/lib/plugin-hooks', () => ({
     onRecipientChipsChange: { transform: async (chips: unknown) => chips },
     onDraftChange: { emit: () => {} },
     onBeforeDraftAutoSave: { transform: async (draft: unknown) => draft },
-    onBeforeEmailSend: { intercept: async () => true, interceptOutcome: async () => 'allowed' },
+    onBeforeEmailSend: { intercept: async () => true, interceptOutcome: async () => 'allowed', interceptOutcomeTogether: async () => 'allowed' },
     onComposeSend: { takeOver: async () => 'default' },
     onTransformOutgoingEmail: { transform: async (email: unknown) => email },
   },
@@ -183,8 +183,10 @@ vi.mock('@/lib/email-sanitization', () => ({
   sanitizeSignatureHtmlForDisplay: (v: string) => v,
   sanitizeEmailHtml: (v: string) => v,
   sanitizePluginBodyHtml: (v: string) => v,
+}));
+vi.mock('@/lib/html-escape', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/html-escape')>()),
   escapeHtml: (v: string) => v,
-  parseHtmlSafely: (html: string) => new DOMParser().parseFromString(html, 'text/html'),
 }));
 const progress = vi.hoisted(() => ({ report: null as null | ((loaded: number, total: number) => void) }));
 vi.mock('@/lib/upload-progress', () => ({

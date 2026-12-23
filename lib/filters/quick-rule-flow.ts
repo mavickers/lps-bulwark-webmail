@@ -1,13 +1,17 @@
+import type { Email } from '@/lib/jmap/types';
 import type { FilterRule } from '@/lib/jmap/sieve-types';
-import { generateUUID } from '@/lib/utils';
+import { generateUUID } from '@/lib/uuid';
 import { buildSettingsPath } from '@/lib/deep-links';
 import { keywordPointer, pointerToken } from '@/lib/jmap/patch-pointer';
 import { toast } from '@/stores/toast-store';
 import type { ToastAction } from '@/components/ui/toast';
 import { useAuthStore } from '@/stores/auth-store';
-import { resolveEmailBlobContext, useEmailStore, type BatchActionTarget } from '@/stores/email-store';
+import { useEmailStore } from '@/stores/email-store';
+import { resolveEmailBlobContext } from '@/stores/email/routing';
+import { type BatchActionTarget } from '@/stores/email/types';
 import { emailKeyFor } from '@/lib/thread-utils';
 import { useFilterStore } from '@/stores/filter-store';
+import { useManagedAccountStore } from '@/stores/managed-account-store';
 import { emailHooks } from '@/lib/plugin-hooks';
 import { createMailboxWithHooks } from '@/lib/plugin-mail-hooks';
 import { useQuickRuleStore, type NewFolderRequest, type QuickRuleEditor } from '@/stores/quick-rule-store';
@@ -43,7 +47,7 @@ import {
   toRetroMessage,
   type RetroPlan,
 } from './retroactive';
-import type { QuickRuleTarget } from './quick-rule-target';
+import { knownSpamBypass, loadListIds, type QuickRuleTarget } from './quick-rule-target';
 import { applyRuleToScope, planRuleForScope, trashedBy, type ApplyScope } from './rule-scope';
 
 /** Translators for the namespaces the flow speaks in. */
@@ -270,6 +274,7 @@ export async function openRuleWithSenders(
   senders: RuleSender[],
   sourceMailboxId: string | null,
   text: QuickRuleText,
+  options?: { includeSpam?: boolean },
 ): Promise<void> {
   let filters: Awaited<ReturnType<typeof readAccountFilters>>;
   try {
@@ -297,10 +302,13 @@ export async function openRuleWithSenders(
     toast.info(text.menu('rules.sender_already_present'));
     return;
   }
+  const rule = options?.includeSpam && !result.rule.includeSpam
+    ? { ...result.rule, includeSpam: true }
+    : result.rule;
   useQuickRuleStore.getState().openEditor({
     mode: 'edit',
     target,
-    rule: result.rule,
+    rule,
     suggestions: [],
     sourceMailboxId,
   });
@@ -365,8 +373,20 @@ export async function runPresetRule(params: {
   subject: QuickRuleSubject;
   sourceMailboxId: string | null;
   text: QuickRuleText;
+  /** Source messages, used to check X-Spam-Status if menu header fetch is still in flight (#2076). */
+  sourceEmails?: Email[];
 }): Promise<void> {
-  const { target, preset, subject, sourceMailboxId, text } = params;
+  const { target, preset, sourceMailboxId, text, sourceEmails } = params;
+  let subject = params.subject;
+  const isMovePreset = preset.kind === 'move_sender' || preset.kind === 'move_domain' || preset.kind === 'move_list';
+  if (isMovePreset && !subject.includeSpam && sourceEmails && sourceEmails.length > 0) {
+    if (sourceEmails.some(e => knownSpamBypass(target, e) === undefined)) {
+      await loadListIds(target, sourceEmails).catch(() => {});
+    }
+    if (sourceEmails.some(e => knownSpamBypass(target, e) === true)) {
+      subject = { ...subject, includeSpam: true };
+    }
+  }
   const candidate = buildPresetRule(preset, subject, text.filters, generateUUID());
   const result: { outcome?: QuickRuleOutcome } = {};
   let change: FiltersChange | null;
@@ -467,7 +487,7 @@ export async function createFolderAndRunPreset(
   const { target } = request;
   let created;
   try {
-    created = await createMailboxWithHooks(target.client, name.trim());
+    created = await createMailboxWithHooks(target.client, name.trim(), undefined, target.shared ? target.accountId : undefined);
   } catch (error) {
     toast.error(text.notifications('rule_folder_failed'), error instanceof Error ? error.message : undefined);
     return;
@@ -478,7 +498,8 @@ export async function createFolderAndRunPreset(
   if (useAuthStore.getState().client === target.client && !email.viewingAccountId) {
     void email.fetchMailboxes(target.client);
   }
-  const mailbox = { id: created.id, path: created.name, name: created.name };
+  // A shared account's script names the folder by its server id.
+  const mailbox = { id: created.originalId || created.id, path: created.name, name: created.name };
   await runPresetRule({
     target,
     preset: request.preset(mailbox),
@@ -495,5 +516,11 @@ export async function openFilterSettings(target: QuickRuleTarget, navigate: (hre
   if (login && login !== auth.activeAccountId && auth.getClientForAccount(login) === target.client) {
     await auth.switchAccount(login);
   }
+  // A shared or group account's rules are in its own script: Settings opens
+  // scoped to it, as Manage does under Accounts.
+  const shared = target.sieveAccountId !== target.client.getSieveAccountId()
+    ? target.client.getSharedAccounts().find(a => a.id === target.sieveAccountId)
+    : undefined;
+  useManagedAccountStore.getState().setManagedAccount(shared ?? null);
   navigate(buildSettingsPath('filters'));
 }

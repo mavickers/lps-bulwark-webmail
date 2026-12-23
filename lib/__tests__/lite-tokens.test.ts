@@ -1,7 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  LiteLoginError,
   clearAllLiteSessions,
   clearLiteRefreshToken,
   clearLiteSlot,
@@ -23,6 +22,7 @@ import {
   saveLiteRefreshToken,
   settleLiteTokenStorage,
 } from '@/lib/auth/lite-tokens';
+import { stalwartAuthenticated } from './helpers/stalwart-login';
 
 type FetchInput = Parameters<typeof fetch>[0];
 type FetchInit = Parameters<typeof fetch>[1];
@@ -162,12 +162,14 @@ describe('liteTokenLogin', () => {
           accountName: 'alice',
           accountSecret: 'pw',
           mfaToken: '123456',
-          clientId: 'bulwark-webmail',
-          redirectUri: 'https://lite.example/en/auth/callback',
-          codeChallengeMethod: 'S256',
+          consent: true,
         });
-        expect(body.codeChallenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
-        return jsonResponse({ type: 'authenticated', client_code: 'CODE' });
+        const query = new URLSearchParams(body.query);
+        expect(query.get('client_id')).toBe('bulwark-webmail');
+        expect(query.get('redirect_uri')).toBe('https://lite.example/en/auth/callback');
+        expect(query.get('code_challenge_method')).toBe('S256');
+        expect(query.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        return jsonResponse(stalwartAuthenticated(init?.body, 'CODE'));
       }
       if (url === `${SERVER}/auth/token`) {
         const params = new URLSearchParams(String(init?.body));
@@ -197,7 +199,7 @@ describe('liteTokenLogin', () => {
     fetchMock.mockImplementation(async (input: FetchInput, init?: FetchInit) => {
       if (String(input).endsWith('/api/auth')) {
         expect(JSON.parse(String(init?.body))).not.toHaveProperty('mfaToken');
-        return jsonResponse({ type: 'authenticated', client_code: 'C' });
+        return jsonResponse(stalwartAuthenticated(init?.body, 'C'));
       }
       return jsonResponse({ access_token: 'AT' });
     });
@@ -213,7 +215,19 @@ describe('liteTokenLogin', () => {
     fetchMock.mockResolvedValue(jsonResponse(answer));
     await expect(liteTokenLogin({ serverUrl: SERVER, username: 'a', password: 'p', redirectUri: 'https://x/cb' }))
       .rejects.toMatchObject({ name: 'LiteLoginError', code });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // A refusal also reads the discovery document (see the next test).
+    expect(fetchMock).toHaveBeenCalledTimes(code === 'login_failed' ? 2 : 1);
+  });
+
+  it.each([
+    [['openid', 'offline_access'], 'server_too_old'],
+    [['openid', 'urn:stalwart:oauth:scope:full'], 'login_failed'],
+  ])('names a Stalwart older than 1.0.3 that refuses the login form (its scopes %j) as %s', async (scopes, code) => {
+    fetchMock.mockImplementation(async (input: FetchInput) => (String(input).endsWith('/.well-known/oauth-authorization-server')
+      ? jsonResponse({ issuer: SERVER, token_endpoint: `${SERVER}/auth/token`, scopes_supported: scopes })
+      : jsonResponse({ type: 'about:blank', status: 400, title: 'Invalid parameters' }, 400)));
+    await expect(liteTokenLogin({ serverUrl: SERVER, username: 'a', password: 'p', totp: '123456', redirectUri: 'https://x/cb' }))
+      .rejects.toMatchObject({ name: 'LiteLoginError', code });
   });
 
   it('reports a server without the structured login as endpoint_missing', async () => {
@@ -224,13 +238,13 @@ describe('liteTokenLogin', () => {
 
   it('reports a failed code exchange', async () => {
     fetchMock
-      .mockResolvedValueOnce(jsonResponse({ type: 'authenticated', client_code: 'C' }))
+      .mockImplementationOnce(async (_input: FetchInput, init?: FetchInit) => jsonResponse(stalwartAuthenticated(init?.body, 'C')))
       .mockResolvedValueOnce(jsonResponse({ error: 'invalid_grant' }, 400));
     await expect(liteTokenLogin({ serverUrl: SERVER, username: 'a', password: 'p', redirectUri: 'https://x/cb' }))
       .rejects.toMatchObject({ code: 'token_exchange_failed', status: 400 });
   });
 
-  // Stalwart 1.0 (answers as seen live on 1.0.0): the request needs `query`,
+  // Stalwart (answers as seen live on 1.0.0): the request needs `query`,
   // the code comes in the redirect location, and only known clients sign in.
   function stalwart10(known: string[]) {
     return async (input: FetchInput, init?: FetchInit) => {
@@ -390,12 +404,6 @@ describe('probeLiteTokenLogin', () => {
   it('never probes a non-http URL', async () => {
     await expect(probeLiteTokenLogin('/api/dev-jmap')).resolves.toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('exposes typed errors', () => {
-    const err = new LiteLoginError('endpoint_missing', 404, 'nope');
-    expect(err.message).toBe('endpoint_missing: nope');
-    expect(err.status).toBe(404);
   });
 });
 

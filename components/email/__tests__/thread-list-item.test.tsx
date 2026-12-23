@@ -1,7 +1,8 @@
 import { render, screen, act, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ThreadListItem } from '../thread-list-item';
-import { useSettingsStore, DEFAULT_KEYWORDS } from '@/stores/settings-store';
+import { useSettingsStore } from '@/stores/settings-store';
+import { DEFAULT_KEYWORDS } from '@/stores/settings-keywords';
 import { useEmailStore } from '@/stores/email-store';
 import { useUIStore } from '@/stores/ui-store';
 import { emailKeyFor, groupEmailsByThread } from '@/lib/thread-utils';
@@ -16,7 +17,7 @@ vi.mock('@/stores/auth-store', () => {
   // getState for the plugin action target (resolveEmailBlobContext).
   const useAuthStore = Object.assign(
     (selector?: (s: typeof state) => unknown) => (selector ? selector(state) : state),
-    { getState: () => state },
+    { subscribe: () => () => {}, getState: () => state },
   );
   return { useAuthStore };
 });
@@ -170,6 +171,25 @@ describe('ThreadListItem multi-message thread', () => {
     );
   }
 
+  it.each([1, 2])('shows plain text for an HTML preview in a %i-message row', (count) => {
+    useSettingsStore.setState({ showPreview: true });
+    const preview = '<!DOCTYPE html><html><body><p>Submit your meter reading.</p></body></html>';
+    renderThread(Array.from({ length: count }, (_, index) => makeEmail({ id: `e${index}`, preview })));
+
+    expect(screen.getByText('Submit your meter reading.')).toBeInTheDocument();
+    expect(screen.queryByText(/<!doctype/i)).not.toBeInTheDocument();
+  });
+
+  it('shows plain text for an HTML preview inside an expanded thread', () => {
+    renderThread([
+      makeEmail({ id: 'first', receivedAt: '2024-01-14T10:00:00Z', preview: '<p>The previous reading was received.</p>' }),
+      makeEmail({ id: 'second', preview: 'Thanks for the update.' }),
+    ], true);
+
+    expect(screen.getByText('The previous reading was received.')).toBeInTheDocument();
+    expect(screen.queryByText(/<p>/)).not.toBeInTheDocument();
+  });
+
   it('carries the tags of every message, not just the first', () => {
     // A collapsed row stands in for the whole thread, so a tag applied only to
     // a later message still has to surface.
@@ -217,12 +237,6 @@ describe('ThreadListItem row content', () => {
       selectedEmailKeys: new Set<string>(),
       selectedMailbox: 'inbox',
     });
-  });
-
-  it('renders the subject without a tag', () => {
-    renderRow(makeEmail({ subject: 'Hello World' }));
-
-    expect(screen.getByText('Hello World')).toBeInTheDocument();
   });
 
   it('renders preview text inline in the focused layout', () => {
@@ -952,7 +966,8 @@ describe('ThreadListItem swipe on a conversation', () => {
     fireEvent.touchStart(row, { touches: [{ clientX: 10, clientY: 10 }] });
     fireEvent.touchMove(row, { touches: [{ clientX: 160, clientY: 12 }] });
     fireEvent.touchEnd(row);
-    expect(onArchive).toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }));
+    // The newest message and the conversation's messages, which the archive covers.
+    expect(onArchive).toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }), [expect.objectContaining({ id: 'b' }), expect.objectContaining({ id: 'a' })]);
   });
 
   // A tablet draws the compact desktop layout (600-1024px), or the full one in

@@ -10,7 +10,7 @@
 // and a list the user closed with a click outside isn't drawn again until the focus has left the
 // frame and come back.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import type { InstalledPlugin } from '@/lib/plugin-types';
 
@@ -75,9 +75,23 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  cleanup();
+  // Flush jsdom 31's RenderingScheduler 16.67ms frame timer while fake timers
+  // are still active so its internal #timer resets to null before real timers
+  // resume; otherwise subsequent requestAnimationFrame calls never fire.
+  if (vi.isFakeTimers()) vi.advanceTimersByTime(50);
+  vi.useRealTimers();
   vi.restoreAllMocks();
   document.querySelectorAll('[data-test-layer]').forEach((el) => el.remove());
 });
+
+/**
+ * The host's own timers (the wait for the focus to arrive, the focus poll, the
+ * check that the frame is still there, the hold after a press) on fake time,
+ * from once the frame has started.
+ */
+const fakeClock = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
 const OPTIONS = [
   { value: 'a', label: 'From: Your bank <service@bank.example>' },
@@ -125,17 +139,21 @@ function addToPage(html: string): HTMLElement {
 describe('a frame the user is not in', () => {
   it('draws no list for a frame the user is not in, and tells the frame', async () => {
     const { open, list, elsewhere, dismissed } = await mount();
+    fakeClock();
     act(() => elsewhere.focus());
     open('l1');
     expect(list()).toBeNull();
-    await waitFor(() => dismissed('l1'));
+    await tick(150);
+    dismissed('l1');
     expect(list()).toBeNull();
   });
 
   it('draws no list for a frame that asks before anyone has been in the app', async () => {
     const { open, list, dismissed } = await mount();
+    fakeClock();
     open('l1');
-    await waitFor(() => dismissed('l1'));
+    await tick(150);
+    dismissed('l1');
     expect(list()).toBeNull();
   });
 
@@ -191,22 +209,32 @@ describe('an open list closes when the focus leaves the frame', () => {
   });
 
   it('closes when the focus leaves with no event the app hears', async () => {
-    const { open, list, enter } = await mount();
+    const { open, list, enter, dismissed } = await mount();
+    fakeClock();
     enter();
     open('l1');
+    // Flush the 0 ms focusout check from entering the frame so closing below
+    // can only come from the focus poll / frame check.
+    await tick(50);
     expect(list()).not.toBeNull();
     // A browser that says nothing when the focus leaves the window from inside a frame.
     vi.spyOn(document, 'hasFocus').mockReturnValue(false);
-    await waitFor(() => expect(list()).toBeNull(), { timeout: 1000 });
+    await tick(50);
+    expect(list()).not.toBeNull();
+    await tick(250);
+    expect(list()).toBeNull();
+    dismissed('l1');
   });
 
   it('closes when the frame is taken out of the page', async () => {
     const { open, list, enter, iframe } = await mount();
+    fakeClock();
     enter();
     open('l1');
     expect(list()).not.toBeNull();
     act(() => iframe.remove());
-    await waitFor(() => expect(list()).toBeNull(), { timeout: 1000 });
+    await tick(1000);
+    expect(list()).toBeNull();
   });
 });
 
@@ -377,6 +405,7 @@ describe('the app\'s menus and popovers', () => {
 describe('a pick with the mouse', () => {
   it('reaches the frame, and the list stays for the next pick', async () => {
     const { open, list, enter, instance } = await mount();
+    fakeClock();
     enter();
     open('l1', { multiple: true });
     const row = screen.getByRole('option', { name: 'Verified sender' });
@@ -384,13 +413,14 @@ describe('a pick with the mouse', () => {
     fireEvent.mouseDown(row);
     fireEvent.click(row);
     expect(instance.sendFloatingDropdownEvent).toHaveBeenCalledWith({ type: 'floating-dropdown-select', id: 'l1', option: OPTIONS[1] });
-    await new Promise((r) => setTimeout(r, 400));
+    await tick(400);
     expect(list()).not.toBeNull();
     expect(instance.sendFloatingDropdownEvent).not.toHaveBeenCalledWith({ type: 'floating-dropdown-dismiss', id: 'l1' });
   });
 
   it('reaches the frame in a browser that moves the focus to the app on the press, and the frame takes it back', async () => {
     const { open, list, enter, instance, iframe, elsewhere } = await mount();
+    fakeClock();
     enter();
     open('l1', { multiple: true });
     const row = screen.getByRole('option', { name: 'Verified sender' });
@@ -402,7 +432,7 @@ describe('a pick with the mouse', () => {
     expect(instance.sendFloatingDropdownEvent).toHaveBeenCalledWith({ type: 'floating-dropdown-select', id: 'l1', option: OPTIONS[1] });
     // The kit puts the focus back into its field after a pick.
     act(() => iframe.focus());
-    await new Promise((r) => setTimeout(r, 400));
+    await tick(400);
     expect(list()).not.toBeNull();
   });
 });

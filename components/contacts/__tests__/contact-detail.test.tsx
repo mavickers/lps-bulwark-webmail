@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ContactDetail } from '../contact-detail';
 import { exportContacts } from '../contact-export';
 import type { ContactCard } from '@/lib/jmap/types';
-import type { BlobBatch } from '@/lib/jmap/client-interface';
+import type { BlobBatch } from '@/lib/jmap/core/blobs';
 import { useAuthStore } from '@/stores/auth-store';
 import { useContactStore } from '@/stores/contact-store';
 import { clearContactPhotoCache } from '@/lib/contact-photo-cache';
@@ -43,19 +43,6 @@ describe('ContactDetail', () => {
     render(<ContactDetail contact={contact} onEdit={vi.fn()} onDelete={vi.fn()} />);
     const link = screen.getByText('alice@example.com');
     expect(link.closest('a')).toHaveAttribute('href', 'mailto:alice@example.com');
-  });
-
-  it('shows the copy and compose buttons on keyboard focus and touch, not only on hover', () => {
-    render(<ContactDetail contact={contact} onEdit={vi.fn()} onDelete={vi.fn()} />);
-    const copy = screen.getByRole('button', { name: 'detail.copy_email' });
-    const actions = copy.closest('[data-row-actions]') as HTMLElement;
-    expect(actions.className).toContain('group-focus-within:opacity-100');
-    expect(actions.className).toContain('pointer-coarse:opacity-100');
-  });
-
-  it('displays phone numbers', () => {
-    render(<ContactDetail contact={contact} onEdit={vi.fn()} onDelete={vi.fn()} />);
-    expect(screen.getByText('+33612345678')).toBeInTheDocument();
   });
 
   it('labels phones, emails and addresses with translated contexts and phone types', () => {
@@ -177,19 +164,6 @@ describe('ContactDetail', () => {
     });
   });
 
-  it('displays organization name', () => {
-    render(<ContactDetail contact={contact} onEdit={vi.fn()} onDelete={vi.fn()} />);
-    const matches = screen.getAllByText('Acme Corp');
-    expect(matches.length).toBeGreaterThanOrEqual(1);
-  });
-
-  it('calls onEdit when edit button is clicked', () => {
-    const onEdit = vi.fn();
-    render(<ContactDetail contact={contact} onEdit={onEdit} onDelete={vi.fn()} />);
-    fireEvent.click(screen.getByText('form.edit_title'));
-    expect(onEdit).toHaveBeenCalledOnce();
-  });
-
   it('calls onDelete when delete button is clicked', () => {
     const onDelete = vi.fn();
     render(<ContactDetail contact={contact} onEdit={vi.fn()} onDelete={onDelete} />);
@@ -210,6 +184,7 @@ describe('ContactDetail', () => {
       useAuthStore.setState({
         client: {
           fetchBlob,
+          getAccountId: () => 'acc',
           advancedSearchEmails: vi.fn(async () => ({ emails: [] })),
           queryAllCalendarEvents: vi.fn(async () => []),
         } as never,

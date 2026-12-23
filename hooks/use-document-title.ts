@@ -14,6 +14,28 @@ import { useTitleBadgeCount } from '@/hooks/use-title-badge';
 let owner: symbol | null = null;
 
 /**
+ * Next's route announcer (the alert region in a `next-route-announcer`
+ * shadow root) speaks the title on a navigation and keeps the text. The
+ * title changes without one (a folder, the reader closing, leaving mail), so
+ * it held an old message's subject long after. An announcement of another
+ * view than `sameView` names is emptied, which says nothing; one of this
+ * view is kept, also when the unread count or the account name arrived
+ * after the navigation it was made for. Its text node stays for Next's next
+ * write. Nothing happens without the region.
+ */
+function clearStaleRouteAnnouncement(sameView: string[]): void {
+  const region = document.querySelector('next-route-announcer')?.shadowRoot?.querySelector('[role="alert"]');
+  // As the browser reads a title back, and Next speaks that: white space
+  // collapsed and trimmed ("Re:  Budget" is said as "Re: Budget").
+  const collapse = (text: string) => text.replace(/[\t\n\f\r ]+/g, ' ').trim();
+  const said = region?.textContent ? collapse(region.textContent).replace(/^\(\d+\) /, '') : '';
+  if (!region || !said || sameView.map(collapse).includes(said)) return;
+  region.childNodes.forEach((node) => {
+    if (node.nodeType === Node.TEXT_NODE) node.nodeValue = '';
+  });
+}
+
+/**
  * Sets the browser-tab title for a surface: "<context> - <account> - <app>"
  * (see formatTabTitle). Pass a context that is already localized, or nothing
  * for a surface that has nothing to add.
@@ -34,6 +56,8 @@ export function useDocumentTitle(
   );
   const badge = useTitleBadgeCount();
   const base = formatTabTitle(context, showAccount ? account : null, appName);
+  // The same view before the account's name was known.
+  const withoutAccount = formatTabTitle(context, null, appName);
   // The Pro shell keeps every opened tab mounted (hidden), so only the
   // focused tab may claim the title; outside Pro every surface is in view.
   const paneId = usePaneId();
@@ -61,6 +85,7 @@ export function useDocumentTitle(
       if (current === title || current === readBack) return;
       document.title = title;
       readBack = document.title;
+      clearStaleRouteAnnouncement([base, withoutAccount]);
     };
     apply();
     const observer = new MutationObserver(apply);
@@ -69,5 +94,5 @@ export function useDocumentTitle(
       observer.disconnect();
       if (owner === self) owner = null;
     };
-  }, [base, badge, inView]);
+  }, [base, withoutAccount, badge, inView]);
 }

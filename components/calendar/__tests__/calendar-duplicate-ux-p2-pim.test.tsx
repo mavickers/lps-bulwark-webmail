@@ -28,7 +28,6 @@ vi.mock('@/components/plugins/app-top-banner-slot', () => ({ AppTopBannerSlot: (
 vi.mock('@/hooks/use-refresh-gesture', () => ({ useRefreshGesture: () => ({ indicator: null }) }));
 vi.mock('@/hooks/use-calendar-push-refresh', () => ({ useCalendarPushRefresh: () => {} }));
 vi.mock('@/hooks/use-account-principal-emails', () => ({ useAccountPrincipalEmails: () => [] }));
-vi.mock('../participant-availability', () => ({ ParticipantAvailability: () => null }));
 const config = vi.hoisted(() => ({ demoMode: false }));
 vi.mock('@/hooks/use-config', () => ({ useConfig: () => config }));
 const lite = vi.hoisted(() => ({ on: false }));
@@ -130,7 +129,7 @@ describe('Duplicate opens an unsaved copy in the editor', () => {
   it('saves nothing until Save, and the form holds the copy at the same date and time', async () => {
     await duplicateFromMenu();
     expect((screen.getByLabelText('form.title') as HTMLInputElement).value).toBe('Standup');
-    expect((screen.getByLabelText('form.start_date') as HTMLInputElement).value).toBe('2026-10-12');
+    expect(screen.getByLabelText('form.start_date')).toHaveValue('10/12/2026');
     expect((screen.getByLabelText('form.start_time') as HTMLInputElement).value).toBe('10:00');
     expect(store.createEvent).not.toHaveBeenCalled();
 

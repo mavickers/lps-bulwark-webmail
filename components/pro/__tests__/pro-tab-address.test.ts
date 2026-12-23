@@ -3,7 +3,7 @@ import type { Email, Mailbox } from '@/lib/jmap/types';
 import { useAccountStore } from '@/stores/account-store';
 import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
-import { droppedEmailTabs, droppedFolderTab, emailTabPath, mailTabPath } from '../pro-tab-address';
+import { droppedEmailTabs, droppedFolderTab, emailTabPath, mailTabPath, standardPathLeavingPro } from '../pro-tab-address';
 
 // The Pro shell's address names a message with its login and account, so a
 // reload opens that message and not one of another account or login with
@@ -77,13 +77,18 @@ describe('a folder dragged from the sidebar onto the Pro shell', () => {
 });
 
 describe('the address of the Mail tab', () => {
-  it('names the login and the team account of a message open from the team Inbox', () => {
-    expect(mailTabPath('ce:a', row(), folders)).toBe(`/mail/message/${ID}?account=login-a&owner=ce`);
+  it('names the login, the team account and the folder of a message open from the team Inbox', () => {
+    expect(mailTabPath('ce:a', row(), folders)).toBe(`/mail/message/${ID}?account=login-a&owner=ce&folder=inbox`);
   });
 
-  it('names the login of a message of another login in a list that mixes accounts', () => {
+  it('names the login and folder of a message of another login in a list that mixes accounts', () => {
     expect(mailTabPath('__unified_inbox__', row({ sourceClientAccountId: 'login-b', sourceAccountId: 'bf' }), folders))
-      .toBe(`/mail/message/${ID}?account=login-b`);
+      .toBe(`/mail/message/${ID}?account=login-b&folder=unified-inbox`);
+  });
+
+  // The folder is what tells this address from a message permalink's (#2239).
+  it('names no folder for a folder alone, which is the folder address already', () => {
+    expect(mailTabPath('a', null, folders)).toBe('/mail/folder/inbox');
   });
 });
 
@@ -111,5 +116,30 @@ describe('messages dragged onto the Pro shell', () => {
     useEmailStore.setState({ selectedMailbox: 'a', emails: [row()] } as never);
     const source = { accountId: 'cf', clientAccountId: 'login-a', emailId: ID };
     expect(droppedEmailTabs([source], 'New')).toEqual([{ ...source, accountId: '', mailboxId: null, title: 'Order' }]);
+  });
+});
+
+describe('turning the Pro interface off', () => {
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('stays on the settings page the switch is on', () => {
+    // The focused Settings tab writes its page into the address bar.
+    window.history.replaceState(null, '', '/settings/appearance');
+    expect(standardPathLeavingPro('settings', '/settings')).toBe('/settings/appearance');
+  });
+
+  it('keeps a calendar day and its query', () => {
+    window.history.replaceState(null, '', '/calendar/week/2026-12-14?x=1');
+    expect(standardPathLeavingPro('calendar', '/calendar')).toBe('/calendar/week/2026-12-14?x=1');
+  });
+
+  it('opens the bare surface when the address belongs to another tab or names no page', () => {
+    window.history.replaceState(null, '', '/calendar/week/2026-12-14');
+    expect(standardPathLeavingPro('settings', '/settings')).toBe('/settings');
+    window.history.replaceState(null, '', '/settings');
+    expect(standardPathLeavingPro('settings', '/settings')).toBe('/settings');
+    expect(standardPathLeavingPro(undefined, '/')).toBe('/');
   });
 });

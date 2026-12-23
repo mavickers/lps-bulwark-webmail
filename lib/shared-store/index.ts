@@ -16,6 +16,8 @@ interface StoreGlobals {
   store?: SharedStore;
   replicaId?: string;
   boot?: BootState;
+  /** Local mode: how far instrumentation's admin boot got (see localBootState). */
+  localBoot?: LocalBootState;
   refusalLogged?: boolean;
 }
 
@@ -27,8 +29,10 @@ interface StoreGlobals {
  * store (see boot.ts); it won't serve until an admin resolves it.
  * refused: the configured store address is refused (storeRefusal); it never
  * connects and won't serve until the address or the switch changes.
+ * config-unreadable: an admin config file exists but can't be read; it won't
+ * serve until it can (lib/admin/config-readable.ts), also in local mode.
  */
-export type BootState = 'starting' | 'ready' | 'store-lost' | 'blocked' | 'refused';
+export type BootState = 'starting' | 'ready' | 'store-lost' | 'blocked' | 'refused' | 'config-unreadable';
 
 /** Why a store address is refused: it has no password, or it isn't a URL. */
 export type StoreRefusal = 'no-password' | 'invalid-url';
@@ -155,10 +159,28 @@ export function setBootState(state: BootState): void {
   globals().boot = state;
 }
 
+/**
+ * Local mode only: whether instrumentation finished the admin boot (config
+ * load, admin password, session secret). Requests are served meanwhile, as
+ * they always were; /api/ready waits for it, so an update that starts a new
+ * container next to the old one switches over once the new one can sign
+ * people in. Unset (tests, scripts that never booted) counts as done.
+ */
+export type LocalBootState = 'starting' | 'done' | 'failed';
+
+export function localBootState(): LocalBootState {
+  return globals().localBoot ?? 'done';
+}
+
+export function setLocalBootState(state: LocalBootState): void {
+  globals().localBoot = state;
+}
+
 /** Replace the store (tests). Pass null to go back to the one from the environment. */
 export function setStoreForTests(store: SharedStore | null): void {
   const g = globals();
   g.store = store ?? undefined;
   g.boot = undefined;
+  g.localBoot = undefined;
   g.refusalLogged = undefined;
 }

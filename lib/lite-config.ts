@@ -20,6 +20,8 @@ export const LITE_FORCED_FLAGS = {
   oauthOnly: false,
   oauthPasswordFallbackEnabled: false,
   autoSsoEnabled: false,
+  bookingPagesEnabled: false,
+  meetingPollsEnabled: false,
   settingsSyncEnabled: false,
   stalwartFeaturesEnabled: false,
   stalwartJmapPassthroughEnabled: false,
@@ -34,6 +36,10 @@ function bool(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
 
+/**
+ * Trims whitespace as well as trailing slashes, unlike
+ * withoutTrailingSlashes: config.json may be edited by hand.
+ */
 function trimUrl(value: string): string {
   return value.trim().replace(/\/+$/, '');
 }
@@ -98,7 +104,6 @@ export function applyLiteConfig(raw: unknown, defaults?: { jmapServerUrl?: strin
     loginShowRememberMe: bool(input.loginShowRememberMe, false),
     // Lite keeps an unticked sign-in in the tab's sessionStorage instead.
     browserSessionSignIn: false,
-    loginShowVersion: bool(input.loginShowVersion, true),
     demoMode: bool(input.demoMode, false),
     allowCustomJmapEndpoint: bool(input.allowCustomJmapEndpoint, jmapServerUrl === '' && jmapServers.length === 0),
     jmapServers,
@@ -118,6 +123,7 @@ export function applyLiteConfig(raw: unknown, defaults?: { jmapServerUrl?: strin
     noThirdPartyTraffic: parseNoThirdPartyValue(input.noThirdPartyTraffic),
     // A list or a comma-separated string, as TRUSTED_AUTHSERV_IDS takes it.
     trustedAuthservIds: parseTrustedAuthservIds(input.trustedAuthservIds),
+    stalwartSpamHeaders: bool(input.stalwartSpamHeaders, false),
     oauthRevokeOnSignOut: bool(input.oauthRevokeOnSignOut, true),
     ...LITE_FORCED_FLAGS,
   };
@@ -163,7 +169,6 @@ export function applyLitePolicy(raw: unknown): SettingsPolicy {
       ...LITE_PINNED_FEATURES,
     },
     forceEnabledPlugins: [],
-    approvedPlugins: [],
     forceEnabledThemes: [],
     defaultSidebarApps: liteSidebarApps(input.defaultSidebarApps),
     organisation: sanitizeOrganisationPolicy(input.organisation),

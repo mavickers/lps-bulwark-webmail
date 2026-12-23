@@ -23,6 +23,7 @@ import {
   saveLiteRefreshToken,
 } from '@/lib/auth/lite-tokens';
 import { readLiteOAuthFlow, saveLiteOAuthFlow } from '@/lib/auth/lite-oauth';
+import { stalwartAuthenticated } from '@/lib/__tests__/helpers/stalwart-login';
 
 type FetchInput = Parameters<typeof fetch>[0];
 type FetchInit = Parameters<typeof fetch>[1];
@@ -51,6 +52,8 @@ function stalwartFetch(options: {
   tokenAnswer?: () => Response;
   /** Advertise an RFC 7009 revocation endpoint in the metadata document. */
   revocation?: boolean;
+  /** Stalwart's own metadata document with these scopes (a Stalwart older than 1.0.3 lacks `full`). */
+  scopes?: string[];
 } = {}) {
   const calls: string[] = [];
   const revoked: string[] = [];
@@ -63,6 +66,7 @@ function stalwartFetch(options: {
     // a sign-out in one test's cleanup may still be looking when the next
     // test starts.
     if (url.startsWith(`${SERVER}/.well-known/`)) {
+      if (options.scopes) return jsonResponse({ issuer: SERVER, token_endpoint: `${SERVER}/auth/token`, scopes_supported: options.scopes });
       return options.revocation
         ? jsonResponse({ issuer: SERVER, revocation_endpoint: `${SERVER}/auth/revoke` })
         : new Response('not found', { status: 404 });
@@ -74,7 +78,7 @@ function stalwartFetch(options: {
     }
     if (url === `${SERVER}/api/auth`) {
       if (options.loginStatus) return new Response('nope', { status: options.loginStatus });
-      return jsonResponse(options.loginAnswer ?? { type: 'authenticated', client_code: 'CODE' });
+      return jsonResponse(options.loginAnswer ?? stalwartAuthenticated(init?.body, 'CODE'));
     }
     if (url === `${SERVER}/auth/token`) {
       const params = new URLSearchParams(String(init?.body));
@@ -292,6 +296,15 @@ describe('auth-store in the static Lite build', () => {
 
     expect(ok).toBe(true);
     expect(useAuthStore.getState().client?.getAuthHeader()).toBe(`Basic ${btoa('alice:pw')}`);
+  });
+
+  it('names a Stalwart older than 1.0.3 at a sign-in with a code', async () => {
+    stalwartFetch({ loginStatus: 400, scopes: ['openid', 'offline_access'] });
+
+    const ok = await useAuthStore.getState().login(SERVER, 'alice', 'pw', '123456', true);
+
+    expect(ok).toBe(false);
+    expect(useAuthStore.getState().error).toBe('server_too_old');
   });
 
   it('keeps no password in web storage when token login exists but failed', async () => {
@@ -570,6 +583,17 @@ describe('auth-store in the static Lite build', () => {
       expect(sessionStorage.getItem('bulwark-lite:refresh:0')).not.toBeNull();
       expect(localStorage.getItem('bulwark-lite:access:0')).toBeNull();
       expect(sessionStorage.getItem('bulwark-lite:access:0')).not.toBeNull();
+    });
+
+    it('records "remember me" as the login page parked it with the flow', async () => {
+      providerFetch();
+      saveLiteOAuthFlow({ tokenEndpoint: PROVIDER_TOKEN, clientId: 'app-client', redirectUri: REDIRECT, persistent: false });
+
+      expect(await useAuthStore.getState().loginWithOAuth(SERVER, 'CODE', 'VERIFIER', REDIRECT)).toBe(true);
+
+      const accountId = useAuthStore.getState().activeAccountId!;
+      expect(useAccountStore.getState().getAccountById(accountId)?.rememberMe).toBe(false);
+      expect(useAuthStore.getState().rememberMe).toBe(false);
     });
 
     it('refuses a callback it did not start', async () => {

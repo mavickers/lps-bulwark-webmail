@@ -84,8 +84,12 @@ vi.mock('@/stores/email-store', () => {
     typeof sel === 'function' ? sel(state) : state;
   hook.getState = () => state;
   hook.setState = (p: Partial<typeof state>) => Object.assign(state, p);
-  return { useEmailStore: hook, resolveEmailBlobContext: blobContext };
+  return { useEmailStore: hook };
 });
+vi.mock('@/stores/email/routing', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  resolveEmailBlobContext: blobContext,
+}));
 
 vi.mock('@/stores/settings-store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/stores/settings-store')>();
@@ -275,6 +279,16 @@ describe('Composer Tags menu', () => {
     openTagsMenu();
     const workRow = screen.getByText('Work').closest('button')!;
     expect(workRow).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('starts a new message without the tags of the message open beside it', () => {
+    render(
+      <EmailComposer
+        mode="compose"
+        replyTo={{ from: [{ email: 'bob@example.com' }], subject: 'Project', body: 'Hi', keywords: { '$label:work': true } }}
+      />
+    );
+    expect(screen.getByTestId('composer-tags-menu')).not.toHaveTextContent('1');
   });
 
   it('saves the draft with selected tag keywords', async () => {

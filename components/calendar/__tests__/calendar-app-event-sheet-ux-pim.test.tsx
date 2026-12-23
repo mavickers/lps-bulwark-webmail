@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Calendar, CalendarEvent } from '@/lib/jmap/types';
 import { useCalendarStore } from '@/stores/calendar-store';
@@ -25,7 +25,6 @@ vi.mock('@/components/plugins/app-top-banner-slot', () => ({ AppTopBannerSlot: (
 vi.mock('@/hooks/use-refresh-gesture', () => ({ useRefreshGesture: () => ({ indicator: null }) }));
 vi.mock('@/hooks/use-calendar-push-refresh', () => ({ useCalendarPushRefresh: () => {} }));
 vi.mock('@/hooks/use-account-principal-emails', () => ({ useAccountPrincipalEmails: () => [] }));
-vi.mock('../participant-availability', () => ({ ParticipantAvailability: () => null }));
 vi.mock('@/hooks/use-config', () => ({ useConfig: () => ({ demoMode: false }) }));
 
 import { CalendarApp } from '../calendar-app';
@@ -79,6 +78,9 @@ describe('CalendarApp event editor (pim-25)', () => {
     expect(sheet.className).toMatch(/\bend-0\b/);
     expect(sheet.className).not.toMatch(/\bflex-shrink-0\b/);
     expect(sheet.parentElement!.className).toMatch(/\brelative\b/);
+    // Toasts stand beside a sheet at the window's end, or above its buttons (pim-p2-19).
+    expect(screen.getByTestId('event-panel')).toHaveAttribute('data-end-sheet');
+    expect(within(editor).getByRole('button', { name: 'form.save' }).closest('[data-toast-avoid="bottom"]')).not.toBeNull();
   });
 });
 

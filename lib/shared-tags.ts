@@ -23,7 +23,7 @@ import {
   KEYWORD_PALETTE,
   type KeywordDefinition,
   type KeywordVisibility,
-} from '@/stores/settings-store';
+} from '@/stores/settings-keywords';
 import { findUnrecognizedKeywords } from './keyword-discovery';
 import { MAX_KEYWORD_ID_LENGTH } from './keyword-nesting';
 import { MAX_METADATA_ENTRY_BYTES, MetadataTooLargeError, metadataValueBytes } from './jmap/bulwark-metadata';
@@ -126,11 +126,6 @@ export function sharedDefinitions(stored: StoredSharedTags): KeywordDefinition[]
   return Object.entries(stored.entries)
     .map(([id, entry]) => definitionOf(id, entry))
     .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
-}
-
-/** The shared definitions in a metadata value (any shape). */
-export function parseSharedTags(value: unknown): KeywordDefinition[] {
-  return sharedDefinitions(readSharedTags(value));
 }
 
 /**

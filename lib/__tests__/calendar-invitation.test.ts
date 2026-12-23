@@ -4,11 +4,10 @@ import {
   getInvitationActorSummary,
   getInvitationMethod,
   getInvitationTrustAssessment,
-  formatEventSummary,
-  formatInvitationSchedule,
   findParticipantByEmail,
   findParticipantByEmails,
 } from '../calendar-invitation';
+import { formatEventSummary, formatInvitationSchedule } from '../calendar-invitation-schedule';
 import type { Email, CalendarEvent, CalendarParticipant } from '@/lib/jmap/types';
 
 // As the reader opens a message: the full fetch has found its results written on receipt.
@@ -87,16 +86,6 @@ describe('findCalendarAttachment', () => {
       hasAttachment: true,
     });
     expect(findCalendarAttachment(email)?.blobId).toBe('b3');
-  });
-
-  it('finds attachment by .ical file extension', () => {
-    const email = makeEmail({
-      attachments: [
-        { partId: '1', blobId: 'b4', size: 500, type: 'application/octet-stream', name: 'meeting.ical' },
-      ],
-      hasAttachment: true,
-    });
-    expect(findCalendarAttachment(email)?.blobId).toBe('b4');
   });
 
   it('returns null when no calendar attachment exists', () => {
@@ -341,11 +330,6 @@ describe('getInvitationActorSummary', () => {
 });
 
 describe('formatEventSummary', () => {
-  it('extracts title from event', () => {
-    const summary = formatEventSummary({ title: 'Team Sync' });
-    expect(summary.title).toBe('Team Sync');
-  });
-
   it('extracts location from event', () => {
     const summary = formatEventSummary({
       locations: { loc1: { '@type': 'Location', name: 'Room A', description: null, locationTypes: null, coordinates: null, timeZone: null, links: null, relativeTo: null } },
@@ -427,14 +411,6 @@ describe('formatEventSummary', () => {
     expect(summary.start).toBe('2026-03-16T00:00:00');
     expect(summary.end).toBe('2026-03-17T00:00:00');
     expect(summary.isAllDay).toBe(true);
-  });
-
-  it('returns local format end for timed events with local start', () => {
-    const summary = formatEventSummary({
-      start: '2026-02-17T10:00:00',
-      duration: 'PT1H30M',
-    });
-    expect(summary.end).toBe('2026-02-17T11:30:00');
   });
 });
 

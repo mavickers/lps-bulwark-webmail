@@ -152,7 +152,7 @@ describe('message text size', () => {
   it('rebuilds the HTML frame for a new size', async () => {
     useSettingsStore.setState({ fontSize: 'xx-large' } as never);
     const { container } = await show(message({ html: '<p>Some <b>formatted</b> text</p>' }));
-    expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toContain('data-reading="1.5/0"');
+    expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toContain('<!--reading 1.5/0-->');
   });
 });
 
@@ -523,16 +523,12 @@ describe('HTML mail as plain text', () => {
     expect(screen.queryByTestId('plain-view-note')).toBeNull();
   });
 
-  it('shows HTML mail formatted by default', async () => {
-    const { container } = await show(message({ html: '<p>Fancy <b>HTML</b> version</p>', text: 'The plain version' }));
-    expect(container.querySelector('iframe')).not.toBeNull();
-  });
 });
 
 describe('pausing animated images', () => {
   const frameKey = async () => {
     const { container } = await show(message({ html: '<p>Look <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="x"></p>' }));
-    return /data-reading="([^"]*)"/.exec(container.querySelector('iframe')!.getAttribute('srcdoc')!)?.[1];
+    return /<!--reading (\S*?)(?: surface \S*)?-->/.exec(container.querySelector('iframe')!.getAttribute('srcdoc')!)?.[1];
   };
 
   it('follows reduce motion by default', async () => {

@@ -1,5 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createTranslator } from 'use-intl/core';
+import en from '@/locales/en/common.json';
+
+// Admin texts come from the catalog (admin.*): render them in English.
+vi.mock('next-intl', async () => {
+  const { createTranslator } = await import('use-intl/core');
+  const messages = (await import('@/locales/en/common.json')).default;
+  return {
+    useTranslations: (namespace?: string) => createTranslator({ locale: 'en', messages, namespace: namespace as never }),
+    useLocale: () => 'en',
+    useFormatter: () => ({ dateTime: (d: Date | string) => String(d), relativeTime: (d: Date | string) => String(d), number: (n: number) => String(n) }),
+  };
+});
 
 // Organisation > Devices > No notification prompt (#1902): devices.noNotificationPrompt per scope.
 
@@ -19,12 +32,12 @@ vi.mock('@/lib/browser-navigation', () => ({
   getPathPrefix: () => '',
 }));
 
-import { DevicesSection } from '../sections/devices-section';
+import { DEVICE_FIELDS, DevicesSection } from '../sections/devices-section';
 import { useOrgPolicyDraft, useOrgScopeStore, EVERYONE } from '../use-org-policy-draft';
 
 const POLICY = {
   restrictions: {}, features: {}, defaults: {}, themePolicy: {},
-  forceEnabledPlugins: [], approvedPlugins: [], forceEnabledThemes: [],
+  forceEnabledPlugins: [], forceEnabledThemes: [],
   organisation: {},
   scopes: [{ id: 'field', label: 'Field staff', match: { groups: ['field@example.org'] }, policy: {} }],
 };
@@ -66,5 +79,15 @@ describe('Devices section: notification prompt', () => {
     fireEvent.click(screen.getByTestId('org-devices-noNotificationPrompt'));
     expect(latest!.policy?.scopes?.[0].policy.organisation).toEqual({ devices: { noNotificationPrompt: true } });
     expect(latest!.policy?.organisation?.devices.noNotificationPrompt).toBe(false);
+  });
+});
+
+describe('Devices section: help text', () => {
+  it('gives each switch one short line, without repeating where it is checked', async () => {
+    await renderSection();
+    const t = createTranslator({ locale: 'en', messages: en, namespace: 'admin.org.devices' });
+    for (const field of DEVICE_FIELDS) expect(t(field.description as never, { eml: '.eml' } as never).length).toBeLessThanOrEqual(110);
+    expect(document.body.textContent).not.toContain('In the browser only');
+    expect(document.body.textContent).not.toContain('With several accounts signed in');
   });
 });

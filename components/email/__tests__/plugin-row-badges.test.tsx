@@ -2,7 +2,8 @@ import { render, screen, waitFor, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ThreadListItem } from '../thread-list-item';
 import { clearRowBadgeCache, normalizeBadges, MAX_ROW_BADGES } from '../plugin-row-badges';
-import { useSettingsStore, DEFAULT_KEYWORDS } from '@/stores/settings-store';
+import { useSettingsStore } from '@/stores/settings-store';
+import { DEFAULT_KEYWORDS } from '@/stores/settings-keywords';
 import { useEmailStore } from '@/stores/email-store';
 import { useUIStore } from '@/stores/ui-store';
 import { groupEmailsByThread } from '@/lib/thread-utils';
@@ -21,7 +22,7 @@ vi.mock('@/stores/auth-store', () => {
   return {
     useAuthStore: Object.assign(
       (selector?: (s: typeof state) => unknown) => (selector ? selector(state) : state),
-      { getState: () => state },
+      { subscribe: () => () => {}, getState: () => state },
     ),
   };
 });
@@ -102,7 +103,7 @@ describe('plugin badges in message-list rows', () => {
 
     await screen.findByText('Done');
     const done = container.querySelector('[data-plugin-row-badge="done"]')!;
-    expect(done.querySelector('svg[data-badge-icon="check"]')).not.toBeNull();
+    await waitFor(() => expect(done.querySelector('svg[data-badge-icon="check"]')).not.toBeNull());
     expect(done).toHaveTextContent('Done');
     expect(container.querySelector('[data-plugin-row-badge="bad"] svg')).toBeNull();
     expect(normalizeBadges([{ key: 'bad', label: 'Bad', icon: 'x"><script>' }])[0]).not.toHaveProperty('icon');

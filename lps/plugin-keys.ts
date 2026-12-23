@@ -215,8 +215,8 @@ function isDialogOpen(): boolean {
 }
 
 /** Key press: the arguments of the plugin's handler. A key with a modifier keeps the vendor's empty list. */
-export function pluginKeyArgs(pluginId: string, combo: ParsedKey | null, reserved: ReadonlySet<string>): unknown[] {
-  if (!isSingleKey(combo, reserved)) return [];
+export function pluginKeyArgs(pluginId: string, combo: ParsedKey | null, reserved: ReadonlySet<string>, vendorContext?: object): unknown[] {
+  if (!isSingleKey(combo, reserved)) return vendorContext ? [vendorContext] : [];
 
   const mail = useEmailStore.getState();
   const plugin = usePluginStore.getState().plugins.find((p) => p.id === pluginId);
@@ -229,7 +229,7 @@ export function pluginKeyArgs(pluginId: string, combo: ParsedKey | null, reserve
     openEmailId: readsMail ? mail.selectedEmail?.id ?? null : null,
   };
 
-  return [context];
+  return [{ ...vendorContext, ...context }];
 }
 
 /** The recorded plugin keys, for the help popup. */

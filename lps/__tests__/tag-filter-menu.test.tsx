@@ -9,7 +9,8 @@ import { DEFAULT_POLICY } from '@/lib/admin/types';
 import type { InstalledPlugin } from '@/lib/plugin-types';
 import { usePluginStore } from '@/stores/plugin-store';
 import { usePolicyStore } from '@/stores/policy-store';
-import { useSettingsStore, type KeywordDefinition } from '@/stores/settings-store';
+import { useSettingsStore } from '@/stores/settings-store';
+import type { KeywordDefinition } from '@/stores/settings-keywords';
 import { ONLY_MATCH } from '@/lps/tag-filter';
 
 const manifest = createRequire(import.meta.url)(path.resolve(__dirname, '../plugins/lps-mail-tags/manifest.json'));

@@ -38,6 +38,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request replaces the run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   e2e:
     name: E2E (container)
@@ -74,7 +79,7 @@ jobs:
             --read-only --tmpfs /tmp --tmpfs /etc/nginx/conf.d:uid=101,gid=101 \
             -e LITE_CSP_CONNECT_SRC=https://mail.example.com \
             bulwark-lite:e2e
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             curl -fsS http://localhost:4173/lite-build.json && exit 0
             sleep 1
           done
@@ -95,7 +100,7 @@ jobs:
           docker rm -f lite-mounted
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -104,7 +109,7 @@ jobs:
         run: npm ci
 
       - name: Install Playwright browser
-        run: npx playwright install --with-deps chromium
+        run: bash scripts/install-playwright-browser.sh chromium
 
       - name: Run E2E test against the container
         env:

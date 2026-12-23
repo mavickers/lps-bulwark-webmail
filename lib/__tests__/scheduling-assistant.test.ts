@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  freeStartTimes,
+  visibleHours,
   addDays,
   busySpans,
   combineSpans,
@@ -7,10 +9,8 @@ import {
   freeSpans,
   minuteOfDay,
   moveSlotTo,
-  outsideWorkingSpans,
   resizeSlotTo,
   spanOnDay,
-  workingSpan,
 } from '../scheduling-assistant';
 import type { BusyPeriod } from '../jmap/types';
 
@@ -64,13 +64,6 @@ describe('the scheduling grid', () => {
     ]);
   });
 
-  it('shades the hours outside the working day, and all of a day off', () => {
-    const hours = { startMinutes: 9 * 60, endMinutes: 17 * 60 };
-    const working = workingSpan(MONDAY, new Set([1, 2, 3, 4, 5]), hours);
-    expect(outsideWorkingSpans(working)).toEqual([{ from: 0, to: 540 }, { from: 1020, to: 1440 }]);
-    expect(outsideWorkingSpans(workingSpan(addDays(MONDAY, -1), new Set([1, 2, 3, 4, 5]), hours))).toEqual([{ from: 0, to: 1440 }]);
-  });
-
   it('moves the event in 15-minute steps, keeping its length, and resizes its end', () => {
     const slot = { start: new Date('2026-11-05T09:00:00Z'), end: new Date('2026-11-05T09:45:00Z') };
     const moved = moveSlotTo(slot, MONDAY, 14 * 60 + 8, BERLIN); // 14:08 snaps to 14:15
@@ -79,5 +72,32 @@ describe('the scheduling grid', () => {
     expect(resizeSlotTo(moved, MONDAY, 16 * 60, BERLIN).end).toEqual(new Date('2026-11-02T15:00:00Z'));
     // Never shorter than one step.
     expect(resizeSlotTo(moved, MONDAY, 10 * 60, BERLIN).end).toEqual(new Date('2026-11-02T13:30:00Z'));
+  });
+});
+
+describe('visibleHours', () => {
+  const working = { from: 9 * 60, to: 17 * 60 };
+  it('shows the working hours, widened to whole hours around an event outside them', () => {
+    expect(visibleHours(working, { from: 10 * 60, to: 11 * 60 }, working)).toEqual(working);
+    expect(visibleHours(working, { from: 7 * 60 + 30, to: 8 * 60 }, working)).toEqual({ from: 7 * 60, to: 17 * 60 });
+    expect(visibleHours(working, { from: 18 * 60, to: 19 * 60 + 15 }, working)).toEqual({ from: 9 * 60, to: 20 * 60 });
+  });
+  it('falls back to the default hours on a day off', () => {
+    expect(visibleHours(null, null, { from: 8 * 60, to: 18 * 60 })).toEqual({ from: 8 * 60, to: 18 * 60 });
+  });
+});
+
+describe('freeStartTimes', () => {
+  const day = { from: 9 * 60, to: 17 * 60 };
+  const busy = [{ from: 10 * 60, to: 12 * 60 }, { from: 13 * 60, to: 13 * 60 + 30 }];
+  it('lists starts where the event fits, earliest first without a reference', () => {
+    expect(freeStartTimes(busy, day, 60)).toEqual([9 * 60, 12 * 60, 13 * 60 + 30]);
+  });
+  it('takes those nearest the event when told its start, and leaves the start itself out', () => {
+    expect(freeStartTimes(busy, day, 60, { skip: 14 * 60 })).toEqual([13 * 60 + 30, 14 * 60 + 30, 15 * 60]);
+    expect(freeStartTimes([], day, 60, { skip: 9 * 60, max: 2 })).toEqual([9 * 60 + 30, 10 * 60]);
+  });
+  it('finds nothing when the event is longer than any gap', () => {
+    expect(freeStartTimes(busy, day, 6 * 60)).toEqual([]);
   });
 });

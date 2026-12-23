@@ -149,12 +149,14 @@ function setUp({ sendDelaySeconds = 0, archiveAfterReply = true } = {}) {
     fetchMailboxes: vi.fn().mockResolvedValue(undefined), fetchEmails: vi.fn().mockResolvedValue(undefined),
     fetchQuota: vi.fn().mockResolvedValue(undefined), fetchTagCounts: vi.fn().mockResolvedValue(undefined),
     refreshScheduledMetadata: vi.fn().mockResolvedValue(undefined),
-    fetchEmailContent: vi.fn().mockResolvedValue(undefined),
+    // The reader's own body fetch (rethrow) gets the message it has open; other callers get nothing, as before.
+    fetchEmailContent: vi.fn(async (_client: unknown, id: string, _owner?: string, options?: { rethrow?: boolean }) => { if (!options?.rethrow) return undefined; const { emails, selectedEmail } = useEmailStore.getState(); const known = emails.find((e) => e.id === id) ?? (selectedEmail?.id === id ? selectedEmail : undefined); return known ? { ...known, bodyValues: {} } : null; }),
     sendEmail, batchArchive, markEmailKeyword, cancelUndoSend,
   } as never);
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -169,6 +171,7 @@ async function replyAndSend() {
 }
 
 const wait = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const toastTitled = (title: string) => useToastStore.getState().toasts.find((t) => t.title === title);
 
 describe('Archive after replying', () => {
@@ -212,16 +215,18 @@ describe('Archive after replying', () => {
 
 describe('Archive after replying with Undo send', () => {
   it('waits for the Undo window, then archives through the original login after a login switch', async () => {
-    setUp({ sendDelaySeconds: 1 });
+    setUp({ sendDelaySeconds: 30 });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     await replyAndSend();
-    await wait(200);
+    await advance(200);
     expect(batchArchive).not.toHaveBeenCalled();
 
     // The user moves on to another login while the send is held.
     const other = { ...client, getMailboxes: vi.fn().mockResolvedValue([]), getEmailFields: vi.fn(async () => []) };
     useAuthStore.setState({ client: other as never, activeAccountId: 'login-b' });
 
-    await waitFor(() => expect(batchArchive).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    await advance(30_000);
+    await waitFor(() => expect(batchArchive).toHaveBeenCalledTimes(1));
     const [activeClient, target] = batchArchive.mock.calls[0];
     expect(activeClient).toBe(other);
     expect(target.client).toBe(client);
@@ -229,7 +234,8 @@ describe('Archive after replying with Undo send', () => {
   });
 
   it('archives nothing when the send is undone', async () => {
-    setUp({ sendDelaySeconds: 1 });
+    setUp({ sendDelaySeconds: 30 });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     await replyAndSend();
     const undo = await waitFor(() => {
       const toast = useToastStore.getState().toasts.find((t) => t.action);
@@ -238,7 +244,7 @@ describe('Archive after replying with Undo send', () => {
     });
     await act(async () => { undo.action!.onClick(); });
     await waitFor(() => expect(cancelUndoSend).toHaveBeenCalled());
-    await wait(1500);
+    await advance(31_000);
     expect(batchArchive).not.toHaveBeenCalled();
     expect(client.getEmailFields).not.toHaveBeenCalled();
   });

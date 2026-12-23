@@ -1,4 +1,5 @@
 import { menuLevelItems } from '@/components/ui/context-menu';
+import type { ApiMethods } from '@/lib/plugin-sandbox/api-method';
 import type { Email } from '@/lib/jmap/types';
 import type { InstalledPlugin, Permission } from '@/lib/plugin-types';
 import { refreshMailView } from '@/lib/manual-mail-refresh';
@@ -78,6 +79,11 @@ function direction(method: string, value: unknown): Direction {
 
   return value;
 }
+
+/** Runs a method of the group; the host has checked the permission before. */
+export const LPS_METHODS: ApiMethods = Object.fromEntries(
+  Object.keys(LPS_PERMS).map((method) => [method, { permission: LPS_PERMS[method], run: (plugin: InstalledPlugin, args: unknown[]) => dispatchLps(plugin, method, args) }]),
+);
 
 /** Runs a method of the group; the host has checked the permission before. */
 export async function dispatchLps(plugin: Pick<InstalledPlugin, 'id'>, method: string, args: unknown[]): Promise<unknown> {

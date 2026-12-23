@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Loader2 } from "@/components/icons";
-import type { WebAppHandoffOutcome } from "@/stores/auth-store";
+import type { WebAppHandoffOutcome } from "@/stores/auth/types";
 
 export interface WebAppCodeEntryProps {
   onSubmit: (code: string) => Promise<WebAppHandoffOutcome>;
@@ -14,6 +14,7 @@ export interface WebAppCodeEntryProps {
 
 export function WebAppCodeEntry({ onSubmit, onCancel }: WebAppCodeEntryProps) {
   const t = useTranslations("login.web_app");
+  const tError = useTranslations("login.error");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -33,7 +34,7 @@ export function WebAppCodeEntry({ onSubmit, onCancel }: WebAppCodeEntryProps) {
     } else if (outcome.kind === "not_ready") {
       setProblem(t("not_ready"));
     } else if (outcome.kind === "failed") {
-      setProblem(t("failed"));
+      setProblem(outcome.reason === "server_too_old" ? tError("server_too_old") : t("failed"));
     } else {
       setExpired(true);
       setProblem(t("expired"));

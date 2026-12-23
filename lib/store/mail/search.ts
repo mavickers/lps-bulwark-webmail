@@ -31,6 +31,7 @@
 import { MethodError, type MethodHandler } from '../area';
 import type { SqlValue, StorageAdapter } from '../storage';
 import { bodyText, INDEX_BODY_CHARS } from './records';
+import { escapeHtml } from '../../html-escape';
 
 export const TEXT_FIELDS = ['text', 'subject', 'from', 'to', 'cc', 'bcc', 'body'] as const;
 export type TextField = (typeof TEXT_FIELDS)[number];
@@ -112,6 +113,30 @@ function spellings(needle: string): { written: string | null; plain: string | nu
   return { written: written === lower ? null : written, plain: plain === lower ? null : plain };
 }
 
+// SQLite's diacritic removal leaves Cyrillic ё intact. Try the common
+// spellings against existing indexes, without changing the displayed text.
+// Bound the work even for long phrases: first omit all dots, then try
+// each single ё, then combinations if there is room.
+function russianSpellings(needle: string): Set<string> {
+  const variants = new Set<string>();
+  const plain = needle.toLowerCase().replace(/ё/g, 'е');
+  variants.add(plain);
+  const limit = 8;
+  for (const match of plain.matchAll(/е/g)) {
+    if (variants.size >= limit) break;
+    variants.add(plain.slice(0, match.index) + 'ё' + plain.slice(match.index + 1));
+  }
+  for (const variant of variants) {
+    if (variants.size >= limit) break;
+    for (const match of variant.matchAll(/е/g)) {
+      variants.add(variant.slice(0, match.index) + 'ё' + variant.slice(match.index + 1));
+      if (variants.size >= limit) break;
+    }
+  }
+  variants.delete(needle.toLowerCase());
+  return variants;
+}
+
 function probesFor(term: Term): Probe[] {
   const probes: Probe[] = [];
   const addWord = (text: string) => {
@@ -122,6 +147,9 @@ function probesFor(term: Term): Probe[] {
     if (term.kind === 'word' && chars(text) >= MIN_TRIGRAM_CHARS) probes.push({ index: 'tri', text, prefix: false });
   };
   addAll(term.needle);
+  if (/[её]/iu.test(term.needle) && !term.needle.includes('@')) {
+    for (const spelling of russianSpellings(term.needle)) addAll(spelling);
+  }
   const { written, plain } = spellings(term.needle);
   if (written) addAll(written);
   if (plain) addWord(plain);
@@ -339,12 +367,6 @@ function snippetTerms(filter: Filter | null | undefined): { subject: Term[]; bod
   };
   if (filter) walk(filter);
   return { subject, body };
-}
-
-const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => ENTITIES[c]);
 }
 
 function utf8Bytes(text: string): number {

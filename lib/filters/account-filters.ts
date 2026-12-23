@@ -1,11 +1,14 @@
 import type { IJMAPClient } from '@/lib/jmap/client-interface';
-import type { FilterRule, SieveCapabilities, SieveScript } from '@/lib/jmap/sieve-types';
+import type { FilterRule } from '@/lib/jmap/sieve-types';
+import type { SieveCapabilities, SieveScript } from '@/lib/jmap/core/sieve';
 import { parseScript, type ParseResult } from '@/lib/sieve/parser';
 import {
   FILTERS_SCRIPT_NAME, findServerVacationScript, generateScript, isManagedScriptName, isServerVacationScript,
   VACATION_SCRIPT_NAME,
 } from '@/lib/sieve/generator';
 import { filterHooks } from '@/lib/plugin-hooks';
+import { dropReplacedSections } from '@/lib/filters/plugin-section-owners';
+import { extractPluginSections, pluginSectionIds } from '@/lib/sieve/plugin-sections';
 import type { FilterRuleView } from '@/lib/plugin-types';
 
 /**
@@ -100,8 +103,10 @@ export function supportsInclude(capabilities: SieveCapabilities | null): boolean
 /**
  * The vacation script the filters script includes when it is written: the
  * active one it takes over from; else the one it includes now, so a save of
- * the rules leaves the auto-reply as it is; else the server's own (see
- * findServerVacationScript).
+ * the rules leaves the auto-reply as it is, unless the server has its own
+ * under another name (Stalwart's move to 1.x renames "vacation" to
+ * "managed", and an include of the old name finds nothing); else the
+ * server's own (see findServerVacationScript).
  */
 export function vacationScriptToInclude(
   scripts: readonly SieveScript[],
@@ -109,17 +114,28 @@ export function vacationScriptToInclude(
 ): string {
   const active = scripts.find(s => s.isActive && isServerVacationScript(s.name));
   if (active) return active.name;
-  if (parsed?.includeVacation) return parsed.vacationScriptName ?? VACATION_SCRIPT_NAME;
-  return findServerVacationScript(scripts)?.name ?? VACATION_SCRIPT_NAME;
+  const server = findServerVacationScript(scripts);
+  if (parsed?.includeVacation) {
+    const named = parsed.vacationScriptName ?? VACATION_SCRIPT_NAME;
+    if (!server || scripts.some(s => s.name === named)) return named;
+  }
+  return server?.name ?? VACATION_SCRIPT_NAME;
 }
 
 /**
  * Whether the server says the auto-reply is off. Not known counts as on:
  * that keeps an auto-reply for some senders to those senders.
  */
-export async function autoReplyIsOff(client: IJMAPClient, accountId?: string): Promise<boolean> {
+export async function autoReplyIsOff(
+  client: IJMAPClient,
+  accountId?: string,
+  options?: { background?: boolean },
+): Promise<boolean> {
   try {
-    return !(await client.getVacationResponse(accountId)).isEnabled;
+    const response = options?.background
+      ? await client.getVacationResponse(accountId, { background: true })
+      : await client.getVacationResponse(accountId);
+    return !response.isEnabled;
   } catch {
     return false;
   }
@@ -144,6 +160,7 @@ export async function isVacationAudienceIdle(
   scripts: readonly SieveScript[],
   script: SieveScript | null | undefined,
   parsed: Pick<ParseResult, 'vacationAudience' | 'includeVacation' | 'vacationScriptName'>,
+  options?: { background?: boolean },
 ): Promise<boolean> {
   if (!parsed.vacationAudience) return false;
   const active = scripts.find(s => s.isActive);
@@ -151,15 +168,30 @@ export async function isVacationAudienceIdle(
   const managedRuns = active.id === script?.id
     ? !!parsed.includeVacation && isManagedScriptName(parsed.vacationScriptName ?? VACATION_SCRIPT_NAME)
     : isManagedScriptName(active.name);
-  return managedRuns && autoReplyIsOff(client, accountId);
+  return managedRuns && autoReplyIsOff(client, accountId, options);
 }
 
 // Let plugins graft their managed sections (e.g. an inbox-category
-// classifier) into the script before it becomes the active one. A handler
-// returning a non-string is ignored to keep the upload valid.
+// classifier) into the script before it becomes the active one. Sections a
+// running plugin writes again, and those of a removed plugin, come out
+// first; the others stay as the script had them (plugin-section-owners.ts).
+// A handler returning a non-string is ignored to keep the upload valid.
 export async function applyScriptTransforms(content: string, accountId: string | null): Promise<string> {
-  const transformed = await filterHooks.onSieveScriptGenerate.transform(content, { accountId });
-  return typeof transformed === 'string' && transformed.trim().length > 0 ? transformed : content;
+  const base = dropReplacedSections(content);
+  const { value: transformed, failed } = await filterHooks.onSieveScriptGenerate.transformOutcome(base, { accountId });
+  let out = typeof transformed === 'string' && transformed.trim().length > 0 ? transformed : base;
+  // A plugin whose handler threw or timed out put nothing back: its section
+  // from before stays (at the end; the script's require line still names
+  // what it needs), instead of the rules going with this save.
+  if (failed.length > 0) {
+    const present = new Set(pluginSectionIds(out));
+    const old = extractPluginSections(content).sections.filter((s) => failed.includes(s.id) && !present.has(s.id));
+    for (const section of old) out = `${out.replace(/s*$/, '')}
+
+${section.text.replace(/s*$/, '')}
+`;
+  }
+  return out;
 }
 
 export async function readAccountFilters(client: IJMAPClient, accountId: string): Promise<AccountFilters> {
@@ -221,6 +253,7 @@ export function renderFiltersScript(
     vacationAudienceIdle: filters.vacationAudienceIdle,
     extensions: filters.capabilities?.sieveExtensions,
     serverRules: filters.parsed.serverRules,
+    pluginSections: filters.parsed.pluginSections,
   });
 }
 

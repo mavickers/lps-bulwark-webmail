@@ -13,12 +13,14 @@
 // dialog (host-api-file-viewer.ts).
 
 import type { InstalledPlugin } from '../plugin-types';
-import { emailIframeCsp, escapeHtml, sanitizeEmailHtmlForIframe } from '../email-sanitization';
+import { emailIframeCsp, sanitizeEmailHtmlForIframe } from '../email-sanitization';
+import { escapeHtml } from '../html-escape';
 import { readObject, readString, withinRate } from './host-api-input';
 import { showPdfToPrint } from './host-api-file-viewer';
 import { canPrintAnywhere, getStrictestDevices, watermarkAddress, watermarkText } from '../device-policy';
 import { watermarkForPrint } from '../watermark';
 import { desktopPrintPreviewAvailable, openPrintWindow, printPrintWindow } from '../desktop/print';
+import { displayName } from './plugin-display';
 
 const MAX_TITLE = 200;
 const MAX_HTML = 2 * 1024 * 1024;
@@ -49,7 +51,7 @@ export function printDocument(title: string, html: string, dir: string, watermar
 export async function doUiPrint(plugin: InstalledPlugin, input: unknown): Promise<boolean> {
   const method = 'ui.print';
   const page = readObject(input, method, 'page', ['title', 'html', 'pdf']);
-  const title = page.title === undefined ? plugin.name || plugin.id : readString(page.title, method, 'title', MAX_TITLE);
+  const title = page.title === undefined ? displayName(plugin) || plugin.id : readString(page.title, method, 'title', MAX_TITLE);
   // eslint-disable-next-line no-control-regex -- a title is one line
   if (/[\u0000-\u001f\u007f]/.test(title)) throw new Error(`${method}: title must be one line`);
   if ((page.html === undefined) === (page.pdf === undefined)) throw new Error(`${method}: page needs either html or pdf`);

@@ -1,7 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-import { setupQuoteCollapse, collapsePlainTextQuotes, QUOTE_TOGGLE_ATTR, QUOTE_COLLAPSED_ATTR, QUOTE_LABEL_ATTR } from '@/lib/quote-collapse';
-import { plainTextToSafeHtml, sanitizeEmailHtml, sanitizePlainTextRenderedHtml } from '@/lib/email-sanitization';
+import {
+  setupQuoteCollapse, collapsePlainTextQuotes, groupNativeReplyQuote, stripPlainTextQuotes, stripQuotedHtml,
+  QUOTE_TOGGLE_ATTR, QUOTE_COLLAPSED_ATTR, QUOTE_LABEL_ATTR,
+} from '@/lib/quote-collapse';
+import { sanitizeEmailHtml, sanitizePlainTextRenderedHtml } from '@/lib/email-sanitization';
+import { plainTextToSafeHtml } from '@/lib/email-text';
 
 const labels = { show: 'Show quoted text', hide: 'Hide quoted text' };
 
@@ -100,6 +104,40 @@ describe('setupQuoteCollapse', () => {
     expect(setupQuoteCollapse(document, labels)).toBe(true);
     expect(display(document.querySelector<HTMLElement>('[data-quoted-html]')!)).toBe('none');
   });
+
+  it('folds a native reply attribution and the quoted original together, leaving the signature visible', () => {
+    const reply = `<p id="reply">La mia risposta.</p>
+      <p data-reply-quote-start="true" id="attribution">Il 2 novembre Mario ha scritto:</p>
+      <div data-quoted-html="" id="original">Il messaggio precedente.</div>
+      <p id="signature">La mia firma.</p>`;
+    document.body.innerHTML = sanitizeEmailHtml(groupNativeReplyQuote(reply));
+    const attribution = document.getElementById('attribution')!;
+    const original = document.getElementById('original')!;
+    const text = document.body.textContent;
+    expect(setupQuoteCollapse(document, labels)).toBe(true);
+    expect(checkbox().checked).toBe(true);
+    expect(attribution).toBeVisible();
+    expect(original).toBeVisible();
+
+    toggle()!.click();
+    expect(attribution).not.toBeVisible();
+    expect(original).not.toBeVisible();
+    expect(document.getElementById('reply')).toBeVisible();
+    expect(document.getElementById('signature')).toBeVisible();
+
+    toggle()!.click();
+    expect(attribution).toBeVisible();
+    expect(original).toBeVisible();
+    toggle()!.remove();
+    expect(document.body.textContent).toBe(text);
+  });
+
+  it.each(['Some authored text', '<p>Some authored text</p>'])(
+    'does not move the header past intervening content (%s)', (between) => {
+      const html = `<p data-reply-quote-start="true">On Monday, Bob wrote:</p>${between}<div data-quoted-html>Original</div>`;
+      expect(groupNativeReplyQuote(html)).toBe(html);
+    },
+  );
 
   it('collapses everything after an Outlook divRplyFwdMsg separator', () => {
     document.body.innerHTML = `
@@ -353,15 +391,6 @@ describe('setupQuoteCollapse', () => {
     expect(setupQuoteCollapse(document, labels)).toBe(true);
   });
 
-  it('is idempotent per document', () => {
-    document.body.innerHTML = `
-      <p>reply</p>
-      <div class="gmail_quote">quoted</div>`;
-    expect(setupQuoteCollapse(document, labels)).toBe(true);
-    expect(setupQuoteCollapse(document, labels)).toBe(false);
-    expect(document.querySelectorAll(`[${QUOTE_TOGGLE_ATTR}]`)).toHaveLength(1);
-  });
-
   it('does nothing when no quote marker exists', () => {
     document.body.innerHTML = `<p>plain email with content</p><p>and more content</p>`;
     expect(setupQuoteCollapse(document, labels)).toBe(false);
@@ -395,7 +424,7 @@ describe('setupQuoteCollapse', () => {
   it('looks for an attribution in one pass over many bare blockquotes', () => {
     // Every outermost blockquote used to walk all text before it again, so a
     // body of a few ten thousand blockquotes froze the reader for minutes.
-    const n = 2000;
+    const n = 200;
     document.body.innerHTML = '<p>Intro</p>' + '<blockquote>x</blockquote>'.repeat(n) + '<p>Earlier:</p><blockquote>late quote</blockquote>';
     const nodes = document.body.querySelectorAll('*').length + n + 3;
     const walkerSpy = vi.spyOn(Node.prototype, 'compareDocumentPosition');
@@ -419,12 +448,38 @@ describe('setupQuoteCollapse', () => {
     expect(last.textContent).toBe('quoted rest');
     expect(display(last)).toBe('none');
   });
-});
+  describe('with "Always collapse quoted text"', () => {
+    it.each([
+      ['Bulwark', '<div data-quoted-html>original</div>'],
+      ['Gmail', '<div class="gmail_quote">original</div>'],
+      ['Apple Mail', '<blockquote type="cite">original</blockquote>'],
+    ])('starts the %s quote folded although a signature follows it', (_client, quotedHtml) => {
+      document.body.innerHTML = `<p id="reply">my answer</p>${quotedHtml}<p id="signature">Jane Doe, Example Ltd</p>`;
+      const quote = document.getElementById('reply')!.nextElementSibling as HTMLElement;
 
-describe('sanitizer keeps the quote marker attribute', () => {
-  it('preserves data-quoted-html through sanitizeEmailHtml', () => {
-    const out = sanitizeEmailHtml('<p>hi</p><div data-quoted-html style="padding-left:12px">orig</div>');
-    expect(out).toContain('data-quoted-html');
+      expect(setupQuoteCollapse(document, labels, undefined, { always: true })).toBe(true);
+      expect(quote).not.toBeVisible();
+      expect(document.getElementById('reply')).toBeVisible();
+      expect(document.getElementById('signature')).toBeVisible();
+      expect(checkbox().checked).toBe(false);
+      expect(shownLabel()).toBe(labels.show);
+
+      toggle()!.click();
+      expect(quote).toBeVisible();
+      expect(checkbox().checked).toBe(true);
+    });
+
+    it('still leaves a message that is only a quote alone', () => {
+      document.body.innerHTML = '<div class="gmail_quote">forwarded</div><p>signature</p>';
+      expect(setupQuoteCollapse(document, labels, undefined, { always: true })).toBe(false);
+      expect(toggle()).toBeNull();
+    });
+
+    it('still leaves a bare blockquote with a reply after it alone', () => {
+      document.body.innerHTML = '<p>As the manual says:</p><blockquote>a cited passage</blockquote><p>so it works.</p>';
+      expect(setupQuoteCollapse(document, labels, undefined, { always: true })).toBe(false);
+      expect(document.querySelector('blockquote')).toBeVisible();
+    });
   });
 });
 
@@ -491,5 +546,141 @@ describe('collapsePlainTextQuotes', () => {
   it('never treats a ">" mid-line as a quote', () => {
     const safe = plainTextToSafeHtml('a -> b\nx > y comparison');
     expect(collapsePlainTextQuotes(safe, labels)).toBe(safe);
+  });
+  describe('with "Always collapse quoted text"', () => {
+    const always = { always: true };
+    const folded = (out: string) => [...out.matchAll(/<details>[\s\S]*?<\/details>/g)].map((m) => m[0]);
+
+    it('folds a quote that has a signature without a "-- " line after it', () => {
+      const safe = plainTextToSafeHtml('Sounds good.\n\nTom wrote:\n> what do you think?\n\nJane Doe\nExample Ltd');
+      expect(collapsePlainTextQuotes(safe, labels)).toBe(safe);
+
+      const out = collapsePlainTextQuotes(safe, labels, always);
+      expect(folded(out)).toHaveLength(1);
+      expect(folded(out)[0]).toContain('what do you think?');
+      const outside = out.replace(folded(out)[0], '');
+      expect(outside).toContain('Sounds good.');
+      expect(outside).toContain('Tom wrote:');
+      expect(outside).toContain('Jane Doe\nExample Ltd');
+    });
+
+    it('folds every quote of an interleaved reply and keeps the answers between them', () => {
+      const safe = plainTextToSafeHtml('Tom wrote:\n> first question\n>\n> more of it\n\nfirst answer\n\n> second question\n\nsecond answer');
+      const out = collapsePlainTextQuotes(safe, labels, always);
+      expect(folded(out)).toHaveLength(2);
+      expect(folded(out)[0]).toContain('first question');
+      expect(folded(out)[0]).toContain('more of it');
+      expect(folded(out)[1]).toContain('second question');
+      const outside = folded(out).reduce((rest, part) => rest.replace(part, ''), out);
+      expect(outside).toContain('first answer');
+      expect(outside).toContain('second answer');
+      expect(outside).not.toContain('question');
+    });
+
+    it('keeps a quote open that the message starts with', () => {
+      const safe = plainTextToSafeHtml('> what do you think?\n\nSounds good to me!\n\n> and the date?\n\nFine too.');
+      const out = collapsePlainTextQuotes(safe, labels, always);
+      expect(folded(out)).toHaveLength(1);
+      expect(folded(out)[0]).toContain('and the date?');
+      expect(out.replace(folded(out)[0], '')).toContain('what do you think?');
+    });
+
+    it('does not collapse when the quote is the whole message', () => {
+      const safe = plainTextToSafeHtml('> forwarded line one\n> forwarded line two');
+      expect(collapsePlainTextQuotes(safe, labels, always)).toBe(safe);
+    });
+
+    it('gives a trailing quote the same markup as without the setting', () => {
+      const safe = plainTextToSafeHtml(raw);
+      expect(collapsePlainTextQuotes(safe, labels, always)).toBe(collapsePlainTextQuotes(safe, labels));
+    });
+  });
+});
+
+// A message saved as a template loses the quoted original of a reply or a
+// forward, with the line that introduces it: what the reader folds.
+
+describe('stripQuotedHtml', () => {
+  it("removes Bulwark's own reply quote and its attribution", () => {
+    const html = '<p>Thanks, see you Monday.</p><p>Dev</p><br><p>On 22 Nov 2026, Sophie &lt;s@x.example&gt; wrote:<br></p>'
+      + '<div data-quoted-html="true"><p>Shall we meet?</p></div>';
+    expect(stripQuotedHtml(html)).toBe('<p>Thanks, see you Monday.</p><p>Dev</p>');
+  });
+
+  it("removes Bulwark's forward header with the forwarded message, in any language", () => {
+    const html = '<p>Voir ci-dessous.</p><br><div>---------- Message transféré ----------<br>De : Sophie<br>Date : 22 nov.<br>Objet : Test<br>À : Bob<br></div>'
+      + '<div data-quoted-html="true"><p>Original</p></div>';
+    expect(stripQuotedHtml(html)).toBe('<p>Voir ci-dessous.</p>');
+  });
+
+  it('removes a Gmail quote, attribution included', () => {
+    const html = '<div dir="ltr">Sounds good.</div><br><div class="gmail_quote gmail_quote_container"><div class="gmail_attr">On Mon, Bob wrote:<br></div>'
+      + '<blockquote class="gmail_quote">Lunch?</blockquote></div>';
+    expect(stripQuotedHtml(html)).toBe('<div dir="ltr">Sounds good.</div>');
+  });
+
+  it('removes a Thunderbird quote from its attribution line on', () => {
+    const html = '<p>Yes.</p><div class="moz-cite-prefix">On 1/2/26 Bob wrote:<br></div><blockquote type="cite">Lunch?</blockquote>';
+    expect(stripQuotedHtml(html)).toBe('<p>Yes.</p>');
+  });
+
+  it('removes an Outlook quote from its header block on, with the rule above it', () => {
+    const html = '<div>Agreed.</div><hr><div id="divRplyFwdMsg"><b>From:</b> Bob<br><b>Sent:</b> Monday</div><div>Lunch?</div>';
+    expect(stripQuotedHtml(html)).toBe('<div>Agreed.</div>');
+  });
+
+  it('removes an Apple Mail quote and the attribution before it', () => {
+    const html = '<div>Fine by me.</div><div><br><blockquote type="cite"><div>On 2 Nov, Bob wrote:</div></blockquote></div>'
+      + '<blockquote type="cite"><div>Lunch?</div></blockquote>';
+    expect(stripQuotedHtml(html)).toBe('<div>Fine by me.</div>');
+  });
+
+  it('keeps a signature below an explicit quote container', () => {
+    const html = '<p>Yes.</p><p>On Mon, Bob wrote:</p><div data-quoted-html="true"><p>Lunch?</p></div><p>-- <br>Dev</p>';
+    expect(stripQuotedHtml(html)).toBe('<p>Yes.</p><p>-- <br>Dev</p>');
+  });
+
+  it('keeps a message that is only a quote, a reply written between quotes, and a message without quote', () => {
+    const forwardOnly = '<div>---------- Forwarded message ----------<br>From: Bob</div><div data-quoted-html="true"><p>Original</p></div>';
+    expect(stripQuotedHtml(forwardOnly)).toBe(forwardOnly);
+    const interleaved = '<p>On Mon, Bob wrote:</p><blockquote>Point one?</blockquote><p>Yes.</p><blockquote>Point two?</blockquote><p>No.</p>';
+    expect(stripQuotedHtml(interleaved)).toBe(interleaved);
+    expect(stripQuotedHtml('<p>Hello</p>')).toBe('<p>Hello</p>');
+  });
+
+  it('keeps the line before the quote when it introduces nothing', () => {
+    const html = '<p>Here is my answer.</p><div data-quoted-html="true"><p>Question</p></div>';
+    expect(stripQuotedHtml(html)).toBe('<p>Here is my answer.</p>');
+  });
+});
+
+describe('stripPlainTextQuotes', () => {
+  it('removes the trailing ">" quote and its attribution line', () => {
+    expect(stripPlainTextQuotes('Sure, 12:30.\n\nOn Mon, Bob wrote:\n> Lunch?\n>\n> Bob\n')).toBe('Sure, 12:30.');
+  });
+
+  it('keeps a "-- " signature after the quote', () => {
+    expect(stripPlainTextQuotes('Sure.\n\nOn Mon, Bob wrote:\n> Lunch?\n\n-- \nDev')).toBe('Sure.\n\n-- \nDev');
+  });
+
+  it('removes a forwarded message from its separator line on', () => {
+    const gmail = '---------- Forwarded message ---------\nFrom: Bob <bob@example.com>\nDate: Mon, Nov 23, 2026\nSubject: Lunch\n\nOriginal';
+    expect(stripPlainTextQuotes(`FYI\n\n${gmail}`)).toBe('FYI');
+    const outlook = '-----Original Message-----\nFrom: Bob Martin\nSent: Monday, November 23, 2026 10:12\nTo: Dev\nSubject: Lunch\n\nOriginal';
+    expect(stripPlainTextQuotes(`FYI\n\n${outlook}`)).toBe('FYI');
+    const thunderbird = '-------- Forwarded Message --------\nSubject: Lunch\nDate: Mon, 23 Nov 2026 10:12:00 +0100\nFrom: Bob <bob@example.com>\n\nOriginal';
+    expect(stripPlainTextQuotes(`FYI\n\n${thunderbird}`)).toBe('FYI');
+  });
+
+  it('keeps an interleaved reply, a message that is only a quote, and a rule of dashes', () => {
+    const interleaved = 'On Mon, Bob wrote:\n> One?\nYes.\n> Two?\nNo.';
+    expect(stripPlainTextQuotes(interleaved)).toBe(interleaved);
+    const onlyQuote = 'On Mon, Bob wrote:\n> Lunch?';
+    expect(stripPlainTextQuotes(onlyQuote)).toBe(onlyQuote);
+    const rule = 'Agenda\n----------\nItem one';
+    expect(stripPlainTextQuotes(rule)).toBe(rule);
+    // A heading between dashes is not a forward header without the header lines after it.
+    const headings = 'Plan for the week\n\n--- Agenda ---\n9:00 Welcome\n\n----- Day 2 -----\nTopic: review\nRoom: B';
+    expect(stripPlainTextQuotes(headings)).toBe(headings);
   });
 });

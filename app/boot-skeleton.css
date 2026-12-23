@@ -30,13 +30,8 @@
   }
 }
 
-/* Where Compose sits on a desktop in the default layout (composePlacement). */
-@custom-variant boot-compose-floating (&:where([data-boot-compose="floating"] *));
-@custom-variant boot-compose-sidebar (&:where([data-boot-compose="sidebar"] *));
-@custom-variant boot-compose-rail (&:where([data-boot-compose="rail"] *));
-
-/* Compose heads the folder sidebar, in place of the account switcher. */
-@custom-variant boot-sidebar-compose (&:where([data-boot-sidebar-compose="on"] *));
+/* The folder sidebar's account switcher is turned off (sidebarAccountSwitcher). */
+@custom-variant boot-no-sidebar-switcher (&:where([data-boot-sidebar-switcher="off"] *));
 
 /* A message, thread, contact, settings page or admin page is open. */
 @custom-variant boot-open (&:where([data-boot-pane] *));
@@ -70,6 +65,47 @@
 @custom-variant boot-rail-admin (&:where([data-boot-rail~="admin"] *));
 @custom-variant boot-rail-a11y (&:where([data-boot-rail~="a11y"] *));
 @custom-variant boot-rail-quota (&:where([data-boot-rail~="quota"] *));
+@custom-variant boot-has-rail (&:where([data-boot-rail] *));
+/* The rail had a logo above its entries (bulwark-boot-hints logo). */
+@custom-variant boot-rail-logo (&:where([data-boot-rail-logo="on"] *));
+/* The folder column's lines are known from the last session
+   (bulwark-boot-hints sidebar): drawn where they were, on a window wide
+   enough for the unfolded column. */
+@custom-variant boot-side-shape {
+  @media (width >= 64rem) {
+    &:where([data-boot-sidebar="on"] *) {
+      @slot;
+    }
+  }
+}
+
+/* The rail's logo, drawn from the address the last session loaded it from. */
+.sk-rail-logo {
+  background: var(--boot-rail-logo) center / contain no-repeat;
+}
+
+/* One line of the folder column (components/boot-skeleton/mail-skeleton.tsx):
+   hidden until the boot script's own rules place it, with the chevron of a
+   heading, the icon and the name. */
+[data-sk-fr] {
+  display: none;
+  position: absolute;
+  inset-inline: 0.5rem;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 0.5rem;
+  border-radius: 0.5rem;
+}
+[data-sk-fr] > :nth-child(1) {
+  display: var(--sk-fr-chevron, block);
+}
+[data-sk-fr] > :nth-child(2) {
+  display: var(--sk-fr-icon, block);
+}
+[data-sk-fr] > :nth-child(3) {
+  width: var(--sk-fr-bar, 50%);
+  height: var(--sk-fr-bar-h, 0.75rem);
+}
 
 /* A placeholder shape. A slow opacity pulse rather than a moving shimmer:
    opacity runs on the compositor, so the skeleton costs the main thread
@@ -116,6 +152,27 @@
     animation: none;
   }
 }
+
+/* The rail's plugin pages (components/boot-skeleton/shell.tsx): as many
+   entries as the last rail listed, up to twelve (data-boot-rail-plugins). */
+:root[data-boot-rail-plugins="1"] [data-sk-rail-plugin]:nth-child(-n+1),
+:root[data-boot-rail-plugins="2"] [data-sk-rail-plugin]:nth-child(-n+2),
+:root[data-boot-rail-plugins="3"] [data-sk-rail-plugin]:nth-child(-n+3),
+:root[data-boot-rail-plugins="4"] [data-sk-rail-plugin]:nth-child(-n+4),
+:root[data-boot-rail-plugins="5"] [data-sk-rail-plugin]:nth-child(-n+5),
+:root[data-boot-rail-plugins="6"] [data-sk-rail-plugin]:nth-child(-n+6),
+:root[data-boot-rail-plugins="7"] [data-sk-rail-plugin]:nth-child(-n+7),
+:root[data-boot-rail-plugins="8"] [data-sk-rail-plugin]:nth-child(-n+8),
+:root[data-boot-rail-plugins="9"] [data-sk-rail-plugin]:nth-child(-n+9),
+:root[data-boot-rail-plugins="10"] [data-sk-rail-plugin]:nth-child(-n+10),
+:root[data-boot-rail-plugins="11"] [data-sk-rail-plugin]:nth-child(-n+11),
+:root[data-boot-rail-plugins="12"] [data-sk-rail-plugin]:nth-child(-n+12) {
+  display: flex;
+}
+
+/* The phone bar's apps and plugin entries take the free width when there are
+   plugin pages, so Settings is 52px wide at the end, as in the real bar. */
+:root[data-boot-rail-plugins] [data-sk-tab-scroll] { flex-grow: 99; }
 
 /* pro */
 

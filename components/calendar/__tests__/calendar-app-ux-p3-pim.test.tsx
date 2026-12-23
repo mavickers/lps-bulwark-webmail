@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Calendar, CalendarEvent } from '@/lib/jmap/types';
 import { useCalendarStore } from '@/stores/calendar-store';
@@ -28,7 +28,6 @@ vi.mock('@/components/plugins/app-top-banner-slot', () => ({ AppTopBannerSlot: (
 vi.mock('@/hooks/use-refresh-gesture', () => ({ useRefreshGesture: () => ({ indicator: null }) }));
 vi.mock('@/hooks/use-calendar-push-refresh', () => ({ useCalendarPushRefresh: () => {} }));
 vi.mock('@/hooks/use-account-principal-emails', () => ({ useAccountPrincipalEmails: () => [] }));
-vi.mock('../participant-availability', () => ({ ParticipantAvailability: () => null }));
 vi.mock('@/components/calendar/calendar-day-view', () => ({
   CalendarDayView: (props: { onVisibleDateChange?: (date: Date) => void }) => (
     <button type="button" onClick={() => props.onVisibleDateChange?.(new Date(2026, 9, 15))}>swipe-stub</button>
@@ -166,6 +165,46 @@ describe('an address with a view (#1727)', () => {
     render(<CalendarApp linkSegments={['month', '2026-10-12']} />);
     await waitFor(() => expect(useCalendarStore.getState().viewMode).toBe('month'));
     expect(JSON.parse(localStorage.getItem('calendar-storage')!).state.viewMode).toBe('week');
+  });
+
+  const views = ['month', 'week', 'day', 'agenda'] as const;
+  describe.each([
+    ['a stored view', 'week'],
+    ['no stored view', null],
+  ] as const)('on a direct load with %s', (_label, stored) => {
+    it.each(views)('opens /calendar/%s/<date> in that view and keeps it in the address', async (view) => {
+      setUp([makeEvent()], stored ?? 'month');
+      if (!stored) localStorage.removeItem('calendar-storage');
+      // A direct load: the session comes up after the page has rendered.
+      useAuthStore.setState({ isAuthenticated: false, client: null } as never);
+      window.history.replaceState(null, '', `/calendar/${view}/2027-02-10`);
+      const writes: string[] = [];
+      const original = History.prototype.replaceState;
+      vi.spyOn(window.history, 'replaceState').mockImplementation((d, u, url) => { writes.push(String(url)); original.call(window.history, d, u, url); });
+      render(<CalendarApp linkSegments={[view, '2027-02-10']} />);
+      await new Promise((r) => setTimeout(r, 0));
+      useAuthStore.setState({ isAuthenticated: true, client: client as never });
+      await waitFor(() => expect(useCalendarStore.getState().viewMode).toBe(view));
+      await waitFor(() => expect(window.location.pathname).toBe(`/calendar/${view}/2027-02-10`));
+      vi.restoreAllMocks();
+      // The address never shows another view or day on the way.
+      expect(writes.filter((url) => url !== `/calendar/${view}/2027-02-10`)).toEqual([]);
+      expect(sameDay(useCalendarStore.getState().selectedDate, 2027, 1, 10)).toBe(true);
+    });
+  });
+});
+
+describe('an address with a view, signed in without a client yet', () => {
+  it('shows the view and day of the address from the device copy, and follows the view from then on', async () => {
+    setUp([makeEvent()], 'week');
+    // A start from the device's copy: signed in, the client still to come.
+    useAuthStore.setState({ isAuthenticated: true, client: null } as never);
+    window.history.replaceState(null, '', '/calendar/day/2027-02-10');
+    render(<CalendarApp linkSegments={['day', '2027-02-10']} />);
+    await waitFor(() => expect(useCalendarStore.getState().viewMode).toBe('day'));
+    expect(sameDay(useCalendarStore.getState().selectedDate, 2027, 1, 10)).toBe(true);
+    act(() => { useCalendarStore.getState().showViewMode('month'); });
+    await waitFor(() => expect(window.location.pathname).toBe('/calendar/month/2027-02-10'));
   });
 });
 

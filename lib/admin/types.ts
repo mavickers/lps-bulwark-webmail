@@ -25,9 +25,22 @@ export interface AdminStateData {
   sessionGeneration?: number;
   /** Tokens signed out by a logout, by id, with the exp they would have run until. */
   revokedSessions?: Record<string, number>;
+  adminSessions?: Record<string, AdminSessionRecord>;
+}
+
+export interface AdminSessionRecord {
+  delegationVersion?: string;
+  name?: string;
+  via: AdminSignInRoute | 'password' | 'unknown';
+  client: string;
+  started: number;
+  active: number;
+  expires: number;
 }
 
 export interface AdminSessionPayload {
+  caseIdentity?: { issuer: string; account: string };
+  delegation?: import('./delegation').Delegation;
   role: 'admin';
   iat: number;
   exp: number;
@@ -41,6 +54,27 @@ export interface AdminSessionPayload {
    * session opened with the admin password.
    */
   slot?: number;
+  /**
+   * The mail account that opened it, as its mail server named it. Absent for
+   * a session opened with the admin password.
+   */
+  name?: string;
+  /** What let that account in. Absent for the admin password. */
+  via?: AdminSignInRoute;
+}
+
+/**
+ * What lets a mail account into the dashboard without the admin password:
+ * being a superuser of its mail server, being listed in `adminAccounts`, or
+ * being in one of the identity provider's `adminGroups`.
+ */
+export type AdminSignInRoute = 'superuser' | 'account_list' | 'group';
+
+/** Who an audit entry is by: the session's account, or the shared admin password. */
+export interface AuditActor {
+  delegated?: boolean;
+  name?: string;
+  via: 'password' | AdminSignInRoute;
 }
 
 export interface SettingRestriction {
@@ -85,6 +119,7 @@ export interface FeatureGates {
   accountArchivePasswordsEnabled: boolean;
   /** Composer "Custom" From: free-text sender address instead of an identity. */
   customFromEnabled: boolean;
+  subAddressingEnabled: boolean;
   /** The Archive action on messages (button, menus, hover, swipe, shortcut). */
   archiveActionEnabled: boolean;
   /** The sidebar lists the Tags above the shared mailboxes instead of below them. */
@@ -125,10 +160,11 @@ export const DEFAULT_FEATURE_GATES: FeatureGates = {
   crossUnreadViewEnabled: false,
   crossStarredViewEnabled: false,
   crossAllViewEnabled: false,
-  unifiedCrossAccountEnabled: false,
+  unifiedCrossAccountEnabled: true,
   accountArchiveEnabled: false,
   accountArchivePasswordsEnabled: false,
   customFromEnabled: true,
+  subAddressingEnabled: true,
   archiveActionEnabled: true,
   tagsAboveSharedEnabled: false,
   structuredMailEnabled: true,
@@ -224,12 +260,6 @@ export interface SettingsPolicy {
   themePolicy: ThemePolicy;
   /** Plugin IDs that are force-enabled (users cannot disable) */
   forceEnabledPlugins: string[];
-  /** Plugin IDs that have been approved by admin (users can enable) */
-  /**
-   * @deprecated Never had a writer, and approving an id approved any code
-   * under it. Approvals are per package now (lib/admin/plugin-approvals.ts).
-   */
-  approvedPlugins: string[];
   /** Theme IDs that are force-enabled (users cannot deactivate) */
   forceEnabledThemes: string[];
   /**
@@ -292,7 +322,6 @@ export const DEFAULT_POLICY: SettingsPolicy = {
   defaults: {},
   themePolicy: { ...DEFAULT_THEME_POLICY },
   forceEnabledPlugins: [],
-  approvedPlugins: [],
   forceEnabledThemes: [],
   pushRelays: [],
   pushRelayUrl: '',
@@ -302,11 +331,19 @@ export const DEFAULT_POLICY: SettingsPolicy = {
   directoryHiddenLocalparts: [],
 };
 
+export const AUDIT_OUTCOMES = ['success', 'failure', 'denied', 'unknown'] as const;
+export type AuditOutcome = typeof AUDIT_OUTCOMES[number];
+
 export interface AuditEntry {
   ts: string;
   action: string;
+  outcome: AuditOutcome;
+  /** Shared with the server log and the request trace. Absent on older entries. */
+  correlationId?: string;
   detail: Record<string, unknown>;
   ip: string;
+  /** The admin session the action ran in; absent when it ran in none. */
+  actor?: AuditActor;
 }
 
 /** Config keys that map to environment variables */
@@ -386,6 +423,11 @@ export const CONFIG_ENV_MAP: Record<string, { envVar?: string; fileEnvVar?: stri
   loginBackgroundDarkUrl: { envVar: 'LOGIN_BACKGROUND_DARK_URL', type: 'url', defaultValue: '' },
   loginBackgroundDim: { envVar: 'LOGIN_BACKGROUND_DIM', type: 'string', defaultValue: '' },
   loginBackgroundBlur: { envVar: 'LOGIN_BACKGROUND_BLUR', type: 'string', defaultValue: '' },
+  // Font files on this site that themes can name by family (#1277): a JSON
+  // list of { family, src, weight?, style?, unicodeRange? }. The root layout
+  // writes their @font-face rules (lib/theme-fonts.ts); theme CSS itself still
+  // can't load files.
+  themeFonts: { envVar: 'THEME_FONTS', type: 'json', defaultValue: [] },
   loginShowHeading: { envVar: 'LOGIN_SHOW_HEADING', type: 'boolean', defaultValue: true },
   loginShowSubtitle: { envVar: 'LOGIN_SHOW_SUBTITLE', type: 'boolean', defaultValue: true },
   // Hide the manual "I have a 2FA code" toggle on the login form. Deployments
@@ -407,9 +449,6 @@ export const CONFIG_ENV_MAP: Record<string, { envVar?: string; fileEnvVar?: stri
   // (session cookies) instead of ending at the next reload or new tab. Needs
   // SESSION_SECRET, like remembering does.
   browserSessionSignIn: { envVar: 'BROWSER_SESSION_SIGN_IN', type: 'boolean', defaultValue: false },
-  // Show the build version in the login footer. Off keeps the exact version
-  // from being disclosed to unauthenticated visitors.
-  loginShowVersion: { envVar: 'LOGIN_SHOW_VERSION', type: 'boolean', defaultValue: true },
   oauthEnabled: { envVar: 'OAUTH_ENABLED', type: 'boolean', defaultValue: false },
   oauthOnly: { envVar: 'OAUTH_ONLY', type: 'boolean', defaultValue: false },
   // With OAUTH_ONLY, keep a demoted "Sign in with a password" link on the
@@ -466,6 +505,17 @@ export const CONFIG_ENV_MAP: Record<string, { envVar?: string; fileEnvVar?: stri
   // only in the dashboard, so it has no environment variable
   // (lib/admin/admin-accounts.ts).
   adminAccounts: { type: 'json', defaultValue: [] },
+  // Groups at the identity provider whose members get what a Stalwart
+  // superuser gets under stalwartAdminAccess, as a JSON list of names
+  // (["mail-admins"]). Read from the claim named in adminGroupsClaim of the
+  // provider's userinfo answer (lib/admin/admin-groups.ts).
+  adminGroups: { envVar: 'ADMIN_GROUPS', type: 'json', defaultValue: [] },
+  adminGroupsClaim: { envVar: 'ADMIN_GROUPS_CLAIM', type: 'string', defaultValue: 'groups' },
+  // Whether the shared admin password still opens the dashboard. Off leaves
+  // the mail accounts above as the only way in, so every admin session
+  // carries a name. ADMIN_PASSWORD_LOGIN=true in the environment wins over
+  // the dashboard's setting, as the way back in (lib/admin/sign-in-options.ts).
+  adminPasswordLogin: { envVar: 'ADMIN_PASSWORD_LOGIN', type: 'boolean', defaultValue: true },
   jmapServers: { envVar: 'JMAP_SERVERS', type: 'json', defaultValue: [] },
   jmapServerAutoPickByDomain: { envVar: 'JMAP_SERVER_AUTO_PICK_BY_DOMAIN', type: 'boolean', defaultValue: false },
   domainBranding: { envVar: 'DOMAIN_BRANDING', type: 'json', defaultValue: [] },
@@ -480,6 +530,10 @@ export const CONFIG_ENV_MAP: Record<string, { envVar?: string; fileEnvVar?: stri
   pluginFrameSubdomain: { envVar: 'PLUGIN_FRAME_SUBDOMAIN', type: 'string', defaultValue: '' },
   parentOrigin: { envVar: 'NEXT_PUBLIC_PARENT_ORIGIN', type: 'string', defaultValue: '' },
   settingsSyncEnabled: { envVar: 'SETTINGS_SYNC_ENABLED', type: 'boolean', defaultValue: false },
+  // Guest scheduling in the calendar. Both serve pages to people without an
+  // account, so they stay off until an admin turns them on.
+  meetingPollsEnabled: { envVar: 'MEETING_POLLS_ENABLED', type: 'boolean', defaultValue: false },
+  bookingPagesEnabled: { envVar: 'BOOKING_PAGES_ENABLED', type: 'boolean', defaultValue: false },
   logFormat: { envVar: 'LOG_FORMAT', type: 'enum', defaultValue: 'text', enumValues: ['text', 'json'] },
   logLevel: { envVar: 'LOG_LEVEL', type: 'enum', defaultValue: 'info', enumValues: ['error', 'warn', 'info', 'debug'] },
   // Error reporting to a Sentry-protocol tracker (Bugsink, GlitchTip,
@@ -493,11 +547,16 @@ export const CONFIG_ENV_MAP: Record<string, { envVar?: string; fileEnvVar?: stri
   // server entry marked extraAccountOnly gets (#1687, lib/auth/extra-account.ts).
   loginGrantSecret: { envVar: 'LOGIN_GRANT_SECRET', fileEnvVar: 'LOGIN_GRANT_SECRET_FILE', fileKey: 'loginGrantSecretFile', type: 'string', defaultValue: '' },
   extensionDirectoryUrl: { envVar: 'EXTENSION_DIRECTORY_URL', type: 'url', defaultValue: 'https://extensions.bulwarkmail.org' },
-  // Root keys (base64 raw Ed25519, comma-separated) a self-hosted extension
-  // directory signs its keyring with. The official directory's are built in
-  // (lib/admin/directory-keys.ts); with none known, marketplace bundles are
-  // installed without a signature check.
+  // Root keys a self-hosted extension directory signs its keyring with,
+  // comma-separated: base64 raw Ed25519, or mldsa65-ed25519:<base64> for a
+  // post-quantum root, which holds the directory to post-quantum signatures.
+  // The official directory's are built in (lib/admin/directory-keys.ts); with
+  // none known, marketplace bundles are installed without a signature check.
   extensionDirectoryRootKeys: { envVar: 'EXTENSION_DIRECTORY_ROOT_KEYS', type: 'string', defaultValue: '' },
+  // "Require post-quantum signatures": whether a self-hosted directory with
+  // only Ed25519 root keys is refused. 'auto' is off before 2030-01-01 and on
+  // from then (lib/admin/directory-keys.ts requirePostQuantumSignatures).
+  extensionDirectoryRequirePostQuantum: { envVar: 'EXTENSION_DIRECTORY_REQUIRE_POST_QUANTUM', type: 'enum', defaultValue: 'auto', enumValues: ['auto', 'on', 'off'] },
   // 'beta' also offers pre-release versions from the marketplace.
   extensionDirectoryChannel: { envVar: 'EXTENSION_DIRECTORY_CHANNEL', type: 'enum', defaultValue: 'stable', enumValues: ['stable', 'beta'] },
   // Connector links (connector.bulwarkmail.org): docs and the extension
@@ -511,7 +570,7 @@ export const CONFIG_ENV_MAP: Record<string, { envVar?: string; fileEnvVar?: stri
   // Fail-closed "no third-party traffic" mode (#903): every built-in outside
   // host in lib/outgoing-hosts.ts is off (telemetry, version check, the
   // built-in push relay, the official extension directory, the connector,
-  // sender favicons, MyMemory, maps links, WKD) and plugins that declare
+  // sender favicons, maps links, WKD) and plugins that declare
   // network access don't run. Instance-wide on purpose. An env "on" can't be
   // switched off in the admin panel (lib/admin/third-party-mode.ts).
   noThirdPartyTraffic: { envVar: 'NO_THIRD_PARTY_TRAFFIC', type: 'boolean', defaultValue: false },
@@ -524,6 +583,9 @@ export const CONFIG_ENV_MAP: Record<string, { envVar?: string; fileEnvVar?: stri
   // JMAP servers, mailboxes behind legacy-proxy, a filtering gateway. Exact
   // match, no wildcards. Empty = only the receiving Stalwart's (#1740).
   trustedAuthservIds: { envVar: 'TRUSTED_AUTHSERV_IDS', type: 'string', defaultValue: '' },
+  // Show the spam score and AI verdict from the headers Stalwart writes below
+  // its own Received line. Off: a user of the same server can forge them (#2260).
+  stalwartSpamHeaders: { envVar: 'STALWART_SPAM_HEADERS', type: 'boolean', defaultValue: false },
   // WOPI document editing (#425). `wopiClientUrl` is the editor's base URL
   // (Collabora Online / OnlyOffice / EuroOffice, ...); discovery is fetched
   // from `<url>/hosting/discovery` unless the URL already carries a path.

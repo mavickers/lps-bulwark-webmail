@@ -4,32 +4,56 @@ import { useMemo } from "react";
 import { useTranslations } from "next-intl";
 import type { ContactCard, Email } from "@/lib/jmap/types";
 import type { EmailReadView } from "@/lib/plugin-types";
-import { cn, formatDateTime, formatFileSize } from "@/lib/utils";
-import { getSecurityStatus, getSenderVerification, isImportedMessage, type extractListHeaders } from "@/lib/email-headers";
-import { AlertTriangle, Brain, Check, ChevronDown, ChevronUp, Minus, Shield, ShieldAlert, X } from "@/components/icons";
+import { cn } from "@/lib/cn";
+import { formatDateTime } from "@/lib/date-format";
+import { formatFileSize } from "@/lib/file-size";
+import { getSecurityStatus, getSenderVerification, isImportedMessage, spamVerdictTone, type extractListHeaders } from "@/lib/email-headers";
+import { AlertTriangle, ShieldCheck, ChevronDown, ChevronUp, ShieldAlert, CheckCircle, CircleDashed } from "@/components/icons";
 import { PluginSlot } from "@/components/plugins/plugin-slot";
 import { BreakableAddress } from "@/components/ui/breakable-address";
 import { BrandVerifiedBadge } from "@/components/email/brand-verified-badge";
 import { ExternalSenderChip } from "./external-sender-chip";
 import { ReceivedLabelChip } from "./received-label-chip";
 import { RecipientPopover } from "./recipient-popover";
+import { parseSubAddress } from "@/lib/sub-addressing";
+import { useSettingsStore } from "@/stores/settings-store";
+import type { DetailCategory } from "@/lib/plugin-sandbox/detail-rows";
+import { PluginDetailRows, PluginDetailSections, useDetailRowsWanted, usePluginDetailGroups } from "./plugin-detail-rows";
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 type ViewContact = (contact: ContactCard | null, email: string) => void;
 
+/**
+ * Whether a recipient is the signed-in user: their address, or it with a
+ * sub-address tag (user+tag@domain, with the delimiter of Settings >
+ * Sub-addressing). A login without a domain matches by its name alone.
+ */
+export function isOwnAddress(address: string, me: string | undefined, delimiter: string): boolean {
+  if (!me) return false;
+  const own = me.toLowerCase();
+  const candidate = address.toLowerCase();
+  if (candidate === own) return true;
+  const { baseUser, tag, domain } = parseSubAddress(candidate, delimiter);
+  if (tag === null) return false;
+  return own.includes('@') ? `${baseUser}@${domain}` === own : baseUser === own;
+}
+
+function useIsMe(currentUserEmail: string | undefined) {
+  const delimiter = useSettingsStore((state) => state.subAddressDelimiter);
+  return (address: string) => isOwnAddress(address, currentUserEmail, delimiter);
+}
+
 // Helper to render clickable recipient elements with popovers
-export function renderClickableRecipients(
+function renderClickableRecipients(
   recipients: Array<{ name?: string; email: string }>,
-  currentUserEmail: string | undefined,
+  isOwn: (address: string) => boolean,
   t: Translate,
   onViewContact?: ViewContact,
   maxVisible: number = 2
 ) {
   const visible = recipients.slice(0, maxVisible);
   return visible.map((r, index) => {
-    const isMe = currentUserEmail &&
-      (r.email.toLowerCase() === currentUserEmail.toLowerCase() ||
-       r.email.toLowerCase().startsWith(currentUserEmail.toLowerCase().split('@')[0] + '+'));
+    const isMe = isOwn(r.email);
 
     return (
       <span key={r.email + index} className="inline-flex items-center">
@@ -71,8 +95,9 @@ export function senderCheckText(email: Email, t: Translate) {
 /**
  * The line under a message's sender: its To, CC and BCC recipients and the
  * "Show details" switch. The open message and every unfolded message of a
- * conversation show the same line (#1743). The phone layout points at the
- * recipients with an arrow and leaves BCC to the details.
+ * conversation show the same line (#1743). The phone gives To and CC a
+ * line each (the first recipient and the rest as a count), keeps them
+ * from wrapping, and puts the details behind a chevron.
  */
 export function MessageRecipientsLine({
   email,
@@ -92,12 +117,100 @@ export function MessageRecipientsLine({
   className?: string;
 }) {
   const t = useTranslations('email_viewer');
+  const isOwn = useIsMe(currentUserEmail);
+
+  // The phone never wraps a recipient over several lines: To shows two and
+  // CC two, each with a clickable count of the rest. The count and the
+  // chevron open the same details panel, which holds the full list with
+  // every address.
+  if (phone) {
+    const to = email.to ?? [];
+    const cc = email.cc ?? [];
+    // The second name keeps a floor of room ("Bob" stays whole beside a
+    // long first name); the rest of the line is split by content, so a
+    // short first name leaves a long address in second place all it needs.
+    const nameNode = (r: { name?: string; email: string }, second = false) => (
+      <RecipientPopover
+        name={r.name}
+        email={r.email}
+        displayLabel={isOwn(r.email) ? t('recipient_me') : undefined}
+        onViewContact={onViewContact}
+        className={cn("text-sm min-w-0 truncate", second && "min-w-[2.5rem]")}
+      />
+    );
+    const detailsToggle = (
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={expanded}
+        aria-label={expanded ? t('hide_details') : t('show_details')}
+        title={expanded ? t('hide_details') : t('show_details')}
+        data-message-details-toggle=""
+        className="flex-shrink-0 grid place-items-center w-6 h-6 -me-1 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+      >
+        {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+        <span className="sr-only">{expanded ? t('hide_details') : t('show_details')}</span>
+      </button>
+    );
+    return (
+      <div className={cn("flex flex-col gap-0.5 min-w-0 text-sm text-muted-foreground", className)} data-message-recipients="">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="flex items-center gap-1 min-w-0 flex-1 whitespace-nowrap">
+            <span className="flex items-center gap-1 min-w-0 overflow-hidden">
+              {to.length > 0 && (
+                <>
+                  <span className="flex-shrink-0">{t('recipient_to_prefix')}</span>
+                  <span className="flex items-center min-w-0">
+                    {nameNode(to[0])}
+                    {to.length > 1 && <span className="flex-shrink-0">,</span>}
+                  </span>
+                  {to.length > 1 && nameNode(to[1], true)}
+                </>
+              )}
+            </span>
+            {to.length > 2 && (
+              <button
+                type="button"
+                onClick={onToggle}
+                className="flex-shrink-0 text-primary hover:underline text-sm"
+              >
+                {t('more_count', { count: to.length - 2 })}
+              </button>
+            )}
+          </span>
+          {detailsToggle}
+        </div>
+        {cc.length > 0 && (
+          <div className="flex items-center gap-1 min-w-0 whitespace-nowrap">
+            <span className="flex items-center gap-1 min-w-0 overflow-hidden">
+              <span className="flex-shrink-0">{t('cc')}:</span>
+              <span className="flex items-center min-w-0">
+                {nameNode(cc[0])}
+                {cc.length > 1 && <span className="flex-shrink-0">,</span>}
+              </span>
+              {cc.length > 1 && nameNode(cc[1], true)}
+            </span>
+            {cc.length > 2 && (
+              <button
+                type="button"
+                onClick={onToggle}
+                className="flex-shrink-0 text-primary hover:underline text-sm"
+              >
+                {t('more_count', { count: cc.length - 2 })}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <div className={cn("flex items-center text-sm text-muted-foreground flex-wrap", phone ? "mt-0.5 gap-1" : "mt-1 gap-2", className)} data-message-recipients="">
+    <div className={cn("flex items-center text-sm text-muted-foreground flex-wrap", "mt-1 gap-2", className)} data-message-recipients="">
       {email.to && email.to.length > 0 && (
         <>
-          <span>{phone ? `→ ${t('recipient_to_prefix')}` : t('recipient_to_prefix')}</span>
-          {renderClickableRecipients(email.to, currentUserEmail, t, onViewContact)}
+          <span>{t('recipient_to_prefix')}</span>
+          {renderClickableRecipients(email.to, isOwn, t, onViewContact)}
           {email.to.length > 2 && (
             <button
               type="button"
@@ -113,7 +226,7 @@ export function MessageRecipientsLine({
         <>
           <span className="text-muted-foreground">|</span>
           <span>{t('cc')}:</span>
-          {renderClickableRecipients(email.cc, currentUserEmail, t, onViewContact)}
+          {renderClickableRecipients(email.cc, isOwn, t, onViewContact)}
           {email.cc.length > 2 && (
             <button
               type="button"
@@ -125,11 +238,11 @@ export function MessageRecipientsLine({
           )}
         </>
       )}
-      {!phone && email.bcc && email.bcc.length > 0 && (
+      {email.bcc && email.bcc.length > 0 && (
         <>
           <span className="text-muted-foreground">|</span>
           <span>{t('bcc')}:</span>
-          {renderClickableRecipients(email.bcc, currentUserEmail, t, onViewContact)}
+          {renderClickableRecipients(email.bcc, isOwn, t, onViewContact)}
           {email.bcc.length > 2 && (
             <span className="text-muted-foreground">+{email.bcc.length - 2}</span>
           )}
@@ -167,6 +280,61 @@ export function DetailsCategorySlot({ email, category }: { email: EmailReadView 
   return <PluginSlot name="email-details-section" className="mt-2 empty:mt-0" extraProps={props} />;
 }
 
+/** The small heading over each block of the details panel. */
+function SectionHeader({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="text-[0.6875rem] font-semibold text-muted-foreground mb-1.5">
+      {children}
+    </div>
+  );
+}
+
+/** One label and value of a details block's list. */
+function Row({ label, children, mono }: { label: string; children: React.ReactNode; mono?: boolean }) {
+  return (
+    <>
+      <dt className="text-muted-foreground text-xs @sm:pt-1">{label}</dt>
+      <dd className={cn(
+        "text-sm text-foreground min-w-0 break-words",
+        mono && "font-mono text-xs",
+      )}>{children}</dd>
+    </>
+  );
+}
+
+/** One row of the sign-in results list: mark, check name, result and detail. */
+function AuthRow({ icon, name, value, extra, tooltip }: { icon: React.ReactNode; name: string; value: React.ReactNode; extra?: React.ReactNode; tooltip?: string }) {
+  return (
+    <li className={cn("contents", tooltip && "[&>*]:cursor-help")} title={tooltip}>
+      <span aria-hidden="true">{icon}</span>
+      <span className="font-medium text-foreground whitespace-nowrap">{name}</span>
+      <span className="whitespace-nowrap">{value}</span>
+      <span className="text-muted-foreground truncate min-w-0" title={typeof extra === 'string' ? extra : undefined}>{extra}</span>
+    </li>
+  );
+}
+
+/** One authentication result (SPF, DKIM, DMARC, iprev), marked by how it came out. */
+function AuthChip({ name, result, resultLabel, extra, tooltip }: { name: string; result?: string; resultLabel: string; extra?: React.ReactNode; tooltip?: string }) {
+  if (!result) return null;
+  const status = getSecurityStatus(result);
+  const Icon = status.icon === 'check' ? CheckCircle
+    : status.icon === 'x' ? AlertTriangle
+    : status.icon === 'alert' ? AlertTriangle
+    : CircleDashed;
+  // One plain row: the mark's shape (check, cross, warning, dash) and the
+  // result word say pass or fail, the colour only repeats it.
+  return (
+    <AuthRow
+      icon={<Icon className={cn("w-4 h-4", status.color)} />}
+      name={name}
+      value={<span className={status.color}>{resultLabel}</span>}
+      extra={extra}
+      tooltip={tooltip}
+    />
+  );
+}
+
 /**
  * A message's details: sender and recipients, the server's checks
  * (SPF, DKIM, DMARC, spam score), ids, size and mailing list. The open
@@ -179,7 +347,6 @@ export function MessageDetailsPanel({
   currentUserEmail,
   onViewContact,
   brandDomain,
-  attachments,
   listHeaders,
   pluginEmailView,
   hasPluginSection,
@@ -190,8 +357,6 @@ export function MessageDetailsPanel({
   currentUserEmail?: string;
   onViewContact?: ViewContact;
   brandDomain?: string;
-  /** The attachments the message shows, for their count and size. */
-  attachments: readonly { size?: number }[];
   listHeaders: ReturnType<typeof extractListHeaders> | null;
   pluginEmailView: EmailReadView | null;
   /** Whether a plugin offers a section of its own under the categories. */
@@ -200,6 +365,7 @@ export function MessageDetailsPanel({
   className?: string;
 }) {
   const t = useTranslations('email_viewer');
+  const isOwn = useIsMe(currentUserEmail);
   const sender = email.from?.[0];
   const { verification: senderVerification, label: senderVerificationLabel, message: senderVerificationMessage } = senderCheckText(email, t);
   const translateAuthResult = (result?: string) => {
@@ -239,70 +405,32 @@ export function MessageDetailsPanel({
     : '-';
   // A long date wraps over three lines in the narrow column: the short one
   // shows, the full one is on hover.
+  const shortDate = (iso: string) => formatDateTime(iso, timeFormat, { year: 'numeric', month: 'short', day: 'numeric' });
   const shownDate = (iso?: string) => iso
-    ? <time dateTime={iso} title={fullDate(iso)}>{formatDateTime(iso, timeFormat, { year: 'numeric', month: 'short', day: 'numeric' })}</time>
+    ? <time dateTime={iso} title={fullDate(iso)}>{shortDate(iso)}</time>
     : '-';
+  // Received in the same minute it was sent: one date says it all.
+  const receivedSameAsSent = !!email.sentAt && !!email.receivedAt
+    && shortDate(email.sentAt) === shortDate(email.receivedAt);
   // Only the receiving server's results, never an imported file's (#1740).
   const auth = isImportedMessage(email) ? undefined : email.authenticationResults;
-  const totalAttachmentSize = attachments.reduce((s, a) => s + (a.size || 0), 0);
   const topMimeType = email.bodyStructure?.type;
-  const SectionHeader = ({ children }: { children: React.ReactNode }) => (
-    <div className="text-[0.6875rem] font-semibold text-muted-foreground mb-1.5">
-      {children}
-    </div>
-  );
-  const Row = ({ label, children, mono }: { label: string; children: React.ReactNode; mono?: boolean }) => (
-    <>
-      <dt className="text-muted-foreground text-xs @sm:pt-1">{label}</dt>
-      <dd className={cn(
-        "text-sm text-foreground min-w-0 break-words",
-        mono && "font-mono text-xs",
-      )}>{children}</dd>
-    </>
-  );
-  const AuthChip = ({ name, result, extra, tooltip }: { name: string; result?: string; extra?: React.ReactNode; tooltip?: string }) => {
-    if (!result) return null;
-    const status = getSecurityStatus(result);
-    const Icon = status.icon === 'check' ? Check
-      : status.icon === 'x' ? X
-      : status.icon === 'alert' ? AlertTriangle
-      : Minus;
-    return (
-      <span
-        className={cn(
-          "inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-xs max-w-full min-w-0",
-          tooltip && "cursor-help",
-          status.icon === 'check' && "bg-green-500/[0.07] border-green-500/30",
-          status.icon === 'x' && "bg-red-500/[0.07] border-red-500/30",
-          status.icon === 'alert' && "bg-amber-500/[0.07] border-amber-500/30",
-          status.icon === 'minus' && "bg-muted/40 border-border",
-        )}
-        title={tooltip}
-      >
-        <Icon className={cn("w-3.5 h-3.5 flex-shrink-0", status.color)} />
-        <span className="font-medium text-foreground whitespace-nowrap">{name}</span>
-        <span className={cn("text-[0.6875rem] whitespace-nowrap", status.color)}>
-          {translateAuthResult(result)}
-        </span>
-        {extra && (
-          <>
-            <span className="text-muted-foreground">·</span>
-            <span className="text-muted-foreground truncate min-w-0" title={typeof extra === 'string' ? extra : undefined}>{extra}</span>
-          </>
-        )}
-      </span>
-    );
-  };
-
   const hasIdentifiers = !!(email.messageId || email.inReplyTo?.length || email.references?.length || email.threadId);
   const hasListInfo = !!(listHeaders?.listId || listHeaders?.listUnsubscribe || listHeaders?.listHelp || listHeaders?.listPost);
   const hasAuthSection = !!(auth?.spf || auth?.dkim || auth?.dmarc || auth?.iprev || email.spamScore !== undefined || email.spamLLM);
+  const spamLLMTone = email.spamLLM ? spamVerdictTone(email.spamLLM.verdict) : undefined;
+  // Plugins' rows as data (onEmailDetailRows), asked only while a plugin gives some.
+  const detailRowsWanted = useDetailRowsWanted();
+  const pluginGroups = usePluginDetailGroups(email, detailRowsWanted);
 
   // Lets a plugin add rows under an existing category. The plugin's
   // own `shouldShow({ email, category })` decides which category it
   // appears under (or `category === null` for the new bottom section).
-  const categorySlot = (category: string) => (
-    <DetailsCategorySlot email={pluginEmailView} category={category} />
+  const categorySlot = (category: DetailCategory) => (
+    <>
+      <PluginDetailRows groups={pluginGroups} category={category} />
+      <DetailsCategorySlot email={pluginEmailView} category={category} />
+    </>
   );
 
   return (
@@ -366,33 +494,35 @@ export function MessageDetailsPanel({
             {email.to && email.to.length > 0 && (
               <Row label={t('to')}>
                 <div className="flex flex-wrap items-center gap-1">
-                  {renderClickableRecipients(email.to, currentUserEmail, t, onViewContact, 100)}
+                  {renderClickableRecipients(email.to, isOwn, t, onViewContact, 100)}
                 </div>
               </Row>
             )}
             {email.cc && email.cc.length > 0 && (
               <Row label={t('cc')}>
                 <div className="flex flex-wrap items-center gap-1">
-                  {renderClickableRecipients(email.cc, currentUserEmail, t, onViewContact, 100)}
+                  {renderClickableRecipients(email.cc, isOwn, t, onViewContact, 100)}
                 </div>
               </Row>
             )}
             {email.bcc && email.bcc.length > 0 && (
               <Row label={t('bcc')}>
                 <div className="flex flex-wrap items-center gap-1">
-                  {renderClickableRecipients(email.bcc, currentUserEmail, t, onViewContact, 100)}
+                  {renderClickableRecipients(email.bcc, isOwn, t, onViewContact, 100)}
                 </div>
               </Row>
             )}
             {email.sentAt && (
               <Row label={t('details.sent')}>{shownDate(email.sentAt)}</Row>
             )}
-            <Row label={t('details.received')}>
-              {shownDate(email.receivedAt)}
-              {deliveryDeltaMs > 60000 && (
-                <span className="text-muted-foreground"> · {formatDelta(deliveryDeltaMs)} {t('details.delivery_time').toLowerCase()}</span>
-              )}
-            </Row>
+            {!receivedSameAsSent && (
+              <Row label={t('details.received')}>
+                {shownDate(email.receivedAt)}
+                {deliveryDeltaMs > 60000 && (
+                  <span className="text-muted-foreground"> · {formatDelta(deliveryDeltaMs)} {t('details.delivery_time').toLowerCase()}</span>
+                )}
+              </Row>
+            )}
           </dl>
           {categorySlot("recipients_routing")}
         </section>
@@ -400,7 +530,7 @@ export function MessageDetailsPanel({
         {hasAuthSection && (
           <section className="min-w-0">
             <SectionHeader>{t('details.authentication_security')}</SectionHeader>
-            <div className="flex flex-wrap gap-1.5" data-plugin-list-avoid="">
+            <ul className="grid grid-cols-[auto_auto_auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 text-sm" data-plugin-list-avoid="">
               {auth?.spf && (() => {
                 // When multiple identities (HELO + MAIL FROM) were
                 // evaluated, list each result in the tooltip for full
@@ -417,66 +547,52 @@ export function MessageDetailsPanel({
                   <AuthChip
                     name="SPF"
                     result={auth.spf.result}
+                    resultLabel={translateAuthResult(auth.spf.result)}
                     extra={auth.spf.domain}
                     tooltip={breakdown ? `${t('authentication.tooltip_spf')}\n\n${breakdown}` : t('authentication.tooltip_spf')}
                   />
                 );
               })()}
               {auth?.dkim && (
-                <AuthChip name="DKIM" result={auth.dkim.result} extra={auth.dkim.domain} tooltip={t('authentication.tooltip_dkim')} />
+                <AuthChip name="DKIM" result={auth.dkim.result} resultLabel={translateAuthResult(auth.dkim.result)} extra={auth.dkim.domain} tooltip={t('authentication.tooltip_dkim')} />
               )}
               {auth?.dmarc && (
-                <AuthChip name="DMARC" result={auth.dmarc.result} extra={auth.dmarc.policy ? `${t('authentication.policy').toLowerCase()}: ${auth.dmarc.policy}` : undefined} tooltip={t('authentication.tooltip_dmarc')} />
+                <AuthChip name="DMARC" result={auth.dmarc.result} resultLabel={translateAuthResult(auth.dmarc.result)} extra={auth.dmarc.policy ? `${t('authentication.policy').toLowerCase()}: ${auth.dmarc.policy}` : undefined} tooltip={t('authentication.tooltip_dmarc')} />
               )}
               {auth?.iprev && (
-                <AuthChip name={t('details.iprev')} result={auth.iprev.result} extra={auth.iprev.ip} />
+                <AuthChip name={t('details.iprev')} result={auth.iprev.result} resultLabel={translateAuthResult(auth.iprev.result)} extra={auth.iprev.ip} />
               )}
-              {email.spamScore !== undefined && (
-                <span className={cn(
-                  "inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-xs max-w-full min-w-0",
-                  email.spamScore > 5 ? "bg-red-500/[0.07] border-red-500/30" :
-                  email.spamScore > 2 ? "bg-amber-500/[0.07] border-amber-500/30" :
-                  "bg-green-500/[0.07] border-green-500/30",
-                )}>
-                  <Shield className={cn(
-                    "w-3.5 h-3.5",
-                    email.spamScore > 5 ? "text-red-700 dark:text-red-400" :
-                    email.spamScore > 2 ? "text-amber-700 dark:text-amber-400" :
-                    "text-green-700 dark:text-green-400",
-                  )} />
-                  <span className="font-medium text-foreground">{t('authentication.spam_score')}</span>
-                  <span className={cn(
-                    "text-[0.6875rem]",
-                    email.spamScore > 5 ? "text-red-700 dark:text-red-400" :
-                    email.spamScore > 2 ? "text-amber-700 dark:text-amber-400" :
-                    "text-green-700 dark:text-green-400",
-                  )}>
-                    {email.spamScore.toFixed(1)}
-                  </span>
-                  {email.spamStatus && (
-                    <>
-                      <span className="text-muted-foreground">·</span>
-                      <span className="text-muted-foreground truncate min-w-0" title={email.spamStatus}>{email.spamStatus}</span>
-                    </>
-                  )}
-                </span>
-              )}
-            </div>
+              {email.spamScore !== undefined && (() => {
+                const spamColor = email.spamScore > 5 ? "text-red-700 dark:text-red-400" :
+                  email.spamScore > 2 ? "text-amber-700 dark:text-amber-400" :
+                  "text-green-700 dark:text-green-400";
+                return (
+                  <AuthRow
+                    icon={<ShieldAlert className={cn("w-4 h-4", spamColor)} />}
+                    name={t('authentication.spam_score')}
+                    value={<span className={spamColor}>{email.spamScore.toFixed(1)}</span>}
+                    extra={email.spamStatus}
+                  />
+                );
+              })()}
+            </ul>
             {email.spamLLM && (
               <div className="mt-2 flex items-start gap-2 text-sm" data-plugin-list-avoid="">
-                {email.spamLLM.verdict === 'LEGITIMATE' ? <Brain className="w-4 h-4 mt-0.5 flex-shrink-0 text-green-700 dark:text-green-400" /> :
-                 email.spamLLM.verdict === 'SPAM' ? <ShieldAlert className="w-4 h-4 mt-0.5 flex-shrink-0 text-red-700 dark:text-red-400" /> :
+                {spamLLMTone === 'ok' ? <ShieldCheck className="w-4 h-4 mt-0.5 flex-shrink-0 text-green-700 dark:text-green-400" /> :
+                 spamLLMTone === 'spam' ? <ShieldAlert className="w-4 h-4 mt-0.5 flex-shrink-0 text-red-700 dark:text-red-400" /> :
                  <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0 text-amber-700 dark:text-amber-400" />}
                 <div className="min-w-0">
                   <span className={cn(
                     "font-medium",
-                    email.spamLLM.verdict === 'LEGITIMATE' ? "text-green-700 dark:text-green-400" :
-                    email.spamLLM.verdict === 'SPAM' ? "text-red-700 dark:text-red-400" :
+                    spamLLMTone === 'ok' ? "text-green-700 dark:text-green-400" :
+                    spamLLMTone === 'spam' ? "text-red-700 dark:text-red-400" :
                     "text-amber-700 dark:text-amber-400",
                   )}>
                     {email.spamLLM.verdict}
                   </span>
-                  <span className="text-muted-foreground"> · {email.spamLLM.explanation}</span>
+                  {email.spamLLM.explanation && (
+                    <span className="text-muted-foreground"> · {email.spamLLM.explanation}</span>
+                  )}
                 </div>
               </div>
             )}
@@ -522,20 +638,12 @@ export function MessageDetailsPanel({
         <section className="min-w-0">
           <SectionHeader>{t('details.message_properties')}</SectionHeader>
           <dl className="grid grid-cols-1 @sm:grid-cols-[minmax(4.5rem,7rem)_minmax(0,1fr)] gap-x-4 gap-y-1.5">
-            {email.subject !== undefined && (
-              <Row label={t('subject')}>{email.subject || <span className="italic text-muted-foreground">{t('details.no_subject')}</span>}</Row>
-            )}
             <Row label={t('details.size')}>
               <bdi>{formatFileSize(email.size)}</bdi>
               {topMimeType && (
                 <span className="text-muted-foreground"> · <span className="font-mono text-xs">{topMimeType}</span></span>
               )}
             </Row>
-            {attachments.length > 0 && (
-              <Row label={t('attachments')}>
-                {t('attachments_count', { count: attachments.length })} · {formatFileSize(totalAttachmentSize)}
-              </Row>
-            )}
             {email.accountLabel && (
               <Row label={t('details.account')}>{email.accountLabel}</Row>
             )}
@@ -569,6 +677,12 @@ export function MessageDetailsPanel({
             {categorySlot("mailing_list")}
           </section>
         )}
+
+        <PluginDetailSections
+          groups={pluginGroups}
+          shown={new Set<DetailCategory>(['recipients_routing', 'message_properties', ...(hasAuthSection ? ['authentication_security' as const] : []), ...(hasIdentifiers ? ['identifiers_threading' as const] : []), ...(hasListInfo ? ['mailing_list' as const] : [])])}
+          heading={(title) => <SectionHeader>{title}</SectionHeader>}
+        />
 
         {/* Plugin-supplied category. Plugins whose shouldShow accepts
             `category === null` render their own titled section here. */}

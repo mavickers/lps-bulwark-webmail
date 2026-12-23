@@ -202,6 +202,23 @@ describe('proxy', () => {
     expect(res.headers.get('dav')).toBe('1, 3');
   });
 
+  it('keeps the webmail login\'s cookie slot to itself', async () => {
+    await connect('app-pw');
+
+    await call({ headers: new Headers({ depth: '1', 'x-jmap-cookie-slot': '1' }) });
+
+    expect(seen[0].headers['x-jmap-cookie-slot']).toBeUndefined();
+    expect(seen[0].headers.depth).toBe('1');
+  });
+
+  it('names itself to the service instead of passing on the browser\'s user agent', async () => {
+    await connect('app-pw');
+
+    await call({ headers: new Headers({ depth: '1', 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) Chrome/159.0' }) });
+
+    expect(seen[0].headers['user-agent']).toBe('Bulwark Webmail');
+  });
+
   it('sends a request body with its length, not chunked', async () => {
     await connect('app-pw');
     const body = new Blob(['file contents']).stream();

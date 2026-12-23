@@ -6,7 +6,7 @@ import { NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
 import type { NodeViewProps } from "@tiptap/react";
 import { useRemoteContentHeldBackAnywhere } from "@/hooks/use-third-party-mode";
 import { useRemoteContentProxyBase } from "@/hooks/use-remote-content-proxy";
-import { TRANSPARENT_BLOCKED_PIXEL } from "@/lib/email-sanitization";
+import { TRANSPARENT_BLOCKED_PIXEL } from "@/lib/email-external-resources";
 import { proxiedResourceUrl } from "@/lib/remote-content-proxy";
 
 export interface ResizableImageOptions {
@@ -187,7 +187,15 @@ export const ResizableImage = Node.create<ResizableImageOptions>({
         renderHTML: (attrs) => (attrs.alt == null ? {} : { alt: attrs.alt }),
       },
       title: { default: null },
-      width: { default: null },
+      // In pixels. renderHTML writes it as a style, so both spellings are read.
+      width: {
+        default: null,
+        parseHTML: (el) => {
+          const px = /^\s*(\d+(?:\.\d+)?)px\s*$/.exec(el.style.width)?.[1] ?? el.getAttribute("width");
+          const width = px && /^\d+(\.\d+)?$/.test(px) ? Math.round(Number(px)) : 0;
+          return width > 0 ? width : null;
+        },
+      },
       cid: {
         default: null,
         parseHTML: (el) => {

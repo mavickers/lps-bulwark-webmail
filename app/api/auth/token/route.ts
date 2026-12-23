@@ -16,6 +16,9 @@ import {
   defaultClientOptions,
   DEFAULT_CLIENT_ID,
 } from '@/lib/oauth/token-exchange';
+import { configManager } from '@/lib/admin/config-manager';
+import { pickRequestHost } from '@/lib/admin/domain-branding';
+import { loginServerOfHost } from '@/lib/admin/login-server';
 import { signInIssuerRule } from '@/lib/oauth/sign-in-servers';
 import { callbackIssuerAccepted, type OAuthMetadata } from '@/lib/oauth/discovery';
 import { answerFields, loggableError } from '@/lib/oauth/answer-summary';
@@ -46,6 +49,7 @@ import { accountSlotFromBody } from '@/lib/stalwart/credentials';
 import { IS_DESKTOP_BUILD } from '@/lib/desktop/flag';
 import { devicePolicyServerRefusal } from '@/lib/desktop/server-policy';
 import { revokeWopiTokens } from '@/lib/wopi/revocation';
+import { checkExtraAccountSignIn } from '@/lib/auth/extra-account';
 import {
   clearCustomUpstream,
   readCustomUpstream,
@@ -53,6 +57,8 @@ import {
   writeCustomUpstream,
   type CustomUpstream,
 } from '@/lib/oauth/custom-upstream';
+import { internalServerError, invalidJsonBody } from '@/lib/api/responses';
+import { readJsonBody } from '@/lib/api/json-body';
 
 function parseSlot(raw: string | null): number | null {
   if (raw === null) return null;
@@ -102,7 +108,7 @@ async function revokeRefreshToken(token: string, serverId: string | null, metada
  * Stalwart, and for a logout page shared with other apps, which must keep
  * working once the provider starts advertising its own.
  */
-function endSessionUrlFor(metadata: OAuthMetadata | null, serverId: string | null, idToken: string | undefined, upstream: CustomUpstream | null): string | null {
+function endSessionUrlFor(metadata: OAuthMetadata | null, serverId: string | null, idToken: string | undefined, upstream: CustomUpstream | null, boundHost: string | null): string | null {
   if (!isEndSessionEnabled()) return null;
   let clientId: string;
   let configuredEndpoint: string | undefined;
@@ -117,7 +123,7 @@ function endSessionUrlFor(metadata: OAuthMetadata | null, serverId: string | nul
     endpoint,
     clientId,
     idToken,
-    postLogoutRedirectUri: getPostLogoutRedirectUri(),
+    postLogoutRedirectUri: getPostLogoutRedirectUri(boundHost),
   });
 }
 
@@ -131,7 +137,9 @@ export async function POST(request: NextRequest) {
   const notJson = rejectNonJsonBody(request);
   if (notJson) return notJson;
   try {
-    const { code, code_verifier, redirect_uri, slot: bodySlot, server_id: bodyServerId, remember: bodyRemember, custom_server_url: customServerUrl, client_id: bodyClientId, iss } = await request.json();
+    const json = await readJsonBody(request);
+    if (json == null) return invalidJsonBody();
+    const { code, code_verifier, redirect_uri, slot: bodySlot, server_id: bodyServerId, remember: bodyRemember, custom_server_url: customServerUrl, client_id: bodyClientId, iss } = json;
     // "Remember me" left unticked: the cookies end with the browser session.
     // Clients from before the choice remembered every sign-in.
     const remember = bodyRemember !== false;
@@ -163,6 +171,11 @@ export async function POST(request: NextRequest) {
       logger.warn('Token exchange: the answer came from another issuer than the one asked');
       return NextResponse.json({ error: 'Issuer mismatch' }, { status: 400 });
     }
+
+    // Only as an extra account: needs a sign-in to another server here (#1687).
+    const signInServer = customUpstream ? customUpstream.serverUrl : getRequiredConfig(serverId).serverUrl;
+    const extraAccount = await checkExtraAccountSignIn(signInServer, '');
+    if (!extraAccount.ok) return extraAccount.response;
 
     const tokens = await exchangeCodeForTokens(code, code_verifier, redirect_uri, serverId, customUpstream ? { upstream: customUpstream } : undefined);
     // A sign-in: the maximum session length counts from here, on the server
@@ -204,8 +217,7 @@ export async function POST(request: NextRequest) {
 
     return response;
   } catch (error) {
-    logger.error('Token exchange error', { error: loggableError(error) });
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    return internalServerError('Token exchange error', error);
   }
 }
 
@@ -359,13 +371,15 @@ export async function PUT(request: NextRequest) {
 /**
  * Revoke a slot's refresh token and clear its token cookies. With
  * `endSession`, also returns the URL that ends the provider's session, or null
- * when there is no usable logout URL.
+ * when there is no usable logout URL. `boundHost` is the request's host when
+ * it signs in to a server of its own (lib/admin/login-server.ts).
  */
 async function signOutSlot(
   cookieStore: CookieStore,
   slot: number,
   basePath: string | undefined,
   endSession: boolean,
+  boundHost: string | null = null,
 ): Promise<string | null> {
   const cookieName = refreshTokenCookieName(slot);
   const refreshToken = cookieStore.get(cookieName)?.value;
@@ -391,7 +405,7 @@ async function signOutSlot(
       return null;
     });
     if (tokenToRevoke) await revokeRefreshToken(tokenToRevoke, serverId, metadata, upstream);
-    if (endSession) endSessionUrl = endSessionUrlFor(metadata, serverId, idToken, upstream);
+    if (endSession) endSessionUrl = endSessionUrlFor(metadata, serverId, idToken, upstream, boundHost);
   }
 
   // Cleared whether or not revocation worked: the browser must not be able
@@ -416,6 +430,8 @@ export async function DELETE(request: NextRequest) {
     const params = request.nextUrl.searchParams;
     const basePath = request.nextUrl.basePath;
     const cookieStore = await cookies();
+    await configManager.ensureLoaded();
+    const boundHost = loginServerOfHost(request) ? pickRequestHost(request) : null;
 
     if (params.get('all') === 'true') {
       // One top-level navigation can end only one provider session, so the
@@ -423,16 +439,15 @@ export async function DELETE(request: NextRequest) {
       const endSessionSlot = parseSlot(params.get('end_session_slot'));
       const slots = Array.from({ length: MAX_ACCOUNT_SLOTS }, (_, i) => i);
       const urls = await Promise.all(
-        slots.map((i) => signOutSlot(cookieStore, i, basePath, i === endSessionSlot)),
+        slots.map((i) => signOutSlot(cookieStore, i, basePath, i === endSessionSlot, boundHost)),
       );
       const endSessionUrl = endSessionSlot === null ? null : urls[endSessionSlot];
       return NextResponse.json({ ok: true, ...(endSessionUrl && { end_session_url: endSessionUrl }) });
     }
 
-    const endSessionUrl = await signOutSlot(cookieStore, getSlot(request), basePath, params.get('end_session') === 'true');
+    const endSessionUrl = await signOutSlot(cookieStore, getSlot(request), basePath, params.get('end_session') === 'true', boundHost);
     return NextResponse.json({ ok: true, ...(endSessionUrl && { end_session_url: endSessionUrl }) });
   } catch (error) {
-    logger.error('Token revocation error', { error: loggableError(error) });
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    return internalServerError('Token revocation error', error);
   }
 }

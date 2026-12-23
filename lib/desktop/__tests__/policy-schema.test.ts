@@ -32,7 +32,7 @@ describe('the schema', () => {
       'InstanceUrl', 'AllowStandalone', 'AllowedJmapServers', 'AllowInsecureInstance', 'UpdateChannel', 'AutoUpdate',
       'PluginsMode', 'PluginAllowlist', 'OfflineEnabled', 'AppLockRequired', 'AppLockTimeoutMinutes', 'AppLockPinMinLength', 'AppLockHelloAllowed', 'TelemetryAllowed',
       'CrashReportsAllowed', 'QuickComposeShortcut', 'AuthServerAllowlist', 'AuthNegotiateDelegateAllowlist',
-      'AutoSelectCertificateForUrls', 'KeystoreEnabled', 'KeystoreAllowedOrigins', 'BrowserSignIn', 'WipeOfflineData',
+      'AutoSelectCertificateForUrls', 'KeystoreEnabled', 'KeystoreAllowedOrigins', 'KeystoreUnwrapGrant', 'BrowserSignIn', 'WipeOfflineData',
       'OpenWithEnabled', 'DeveloperToolsAvailability', 'RecentFilesInAttach', 'FilesDriveEnabled', 'FilesFolderSyncEnabled', 'FilesDriveLetter',
       'ComposeInNewWindow',
     ]);
@@ -61,8 +61,6 @@ describe('Windows Hello for the app lock', () => {
     expect(resolvePolicies(layers({ forcedMachine: { AppLockHelloAllowed: 'perhaps' } })).AppLockHelloAllowed).toMatchObject({ value: false, locked: true });
     const page = pagePolicySnapshot(resolvePolicies(layers({ forcedMachine: { AppLockHelloAllowed: 0 } })));
     expect(page.AppLockHelloAllowed).toMatchObject({ value: false, locked: true });
-    // Main enforces it too: it refuses and deletes the key credential.
-    expect(POLICY_CONSUMERS.AppLockHelloAllowed).toEqual({ repo: 'shell', file: 'src/main/features/app-lock.ts' });
   });
 });
 
@@ -160,7 +158,7 @@ describe('precedence', () => {
 });
 
 describe('only a forced value counts for what decides what is allowed', () => {
-  it.each(['AllowStandalone', 'AllowedJmapServers', 'AllowInsecureInstance', 'PluginsMode', 'PluginAllowlist', 'AuthServerAllowlist', 'AuthNegotiateDelegateAllowlist', 'AutoSelectCertificateForUrls', 'KeystoreAllowedOrigins', 'WipeOfflineData'] as const)('%s', (key) => {
+  it.each(['AllowStandalone', 'AllowedJmapServers', 'AllowInsecureInstance', 'PluginsMode', 'PluginAllowlist', 'AuthServerAllowlist', 'AuthNegotiateDelegateAllowlist', 'AutoSelectCertificateForUrls', 'KeystoreAllowedOrigins', 'KeystoreUnwrapGrant', 'WipeOfflineData'] as const)('%s', (key) => {
     expect(POLICY_SCHEMA[key].forcedOnly).toBe(true);
   });
 

@@ -1,7 +1,9 @@
 import { create } from 'zustand';
+import { registerAccountStore } from '@/lib/account-state-manager';
 import { debug } from '@/lib/debug';
 import { useAuthStore } from '@/stores/auth-store';
-import { stalwartJmap, requireResult, type JmapMethodCall, type JmapMethodResponse } from '@/lib/stalwart/jmap-passthrough';
+import { stalwartJmap, requireResult } from '@/lib/stalwart/jmap-passthrough';
+import type { JmapInvocation as JmapMethodCall, JmapInvocation as JmapMethodResponse } from '@/lib/stalwart/jmap-api';
 import { isStalwartJmapPassthroughEnabled } from '@/lib/stalwart/principal';
 import { getManagementCapability } from '@/lib/stalwart/management-capability';
 import { getActiveAccountSlot } from '@/lib/auth/active-account-slot';
@@ -11,17 +13,8 @@ import { accountSecurityHooks } from '@/lib/plugin-hooks';
 // Security hooks fire only once the server confirmed the change, and carry no
 // secrets: never a password, TOTP seed or code, or an app password value.
 
-/**
- * `Enabled` is the shape Stalwart 1.0.2 and later use: the cipher comes from
- * the public key. `Aes128` / `Aes256` are the per-account cipher choice of
- * Stalwart 1.0.0 and 1.0.1, which later versions reject.
- */
-export type EncryptionType = 'Disabled' | 'Enabled' | 'Aes128' | 'Aes256';
-
-/** True for the per-account cipher types of Stalwart before 1.0.2. */
-export function isLegacyEncryptionType(type: EncryptionType): type is 'Aes128' | 'Aes256' {
-  return type === 'Aes128' || type === 'Aes256';
-}
+/** With `Enabled`, the cipher comes from the public key. */
+export type EncryptionType = 'Disabled' | 'Enabled';
 
 export interface EncryptionAtRestConfig {
   type: EncryptionType;
@@ -201,7 +194,7 @@ function ipsToMap(ips?: string[]): Record<string, true> | undefined {
   return Object.fromEntries(ips.map((ip) => [ip, true]));
 }
 
-/** PublicKey properties Stalwart 1.0.2 and later take from the key itself. */
+/** PublicKey properties Stalwart takes from the key itself. */
 const SERVER_SET_KEY_PROPERTIES = ['emailAddresses', 'expiresAt'];
 
 function emailsToMap(emails?: string[]): Record<string, true> | undefined {
@@ -503,9 +496,8 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
       const settings = result.list?.[0];
       const enc = settings?.encryptionAtRest ?? {};
 
-      // The backend returns type via "@type": "Disabled", "Enabled" (Stalwart
-      // 1.0.2 and later), or "Aes128" / "Aes256" (1.0.0 and 1.0.1)
-      const rawType = String(enc['@type'] ?? 'Disabled') as EncryptionType;
+      // The backend returns type via "@type": "Disabled" or "Enabled".
+      const rawType: EncryptionType = enc['@type'] === 'Enabled' ? 'Enabled' : 'Disabled';
       const publicKeyId = typeof enc.publicKey === 'string' ? enc.publicKey : null;
       const encryptOnAppend = Boolean(enc.encryptOnAppend);
       const allowSpamTraining = Boolean(enc.allowSpamTraining);
@@ -556,29 +548,12 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
         if (!publicKeyId) {
           throw new Error('A Public Key ID is required to enable encryption.');
         }
-        // Stalwart 1.0.2 replaced the per-account cipher (Aes128 / Aes256)
-        // with `Enabled`, and the server does not say which version it runs.
-        // Use the shape the server last reported, `Enabled` when unknown, and
-        // retry once with the other shape when the server refuses the type.
-        const legacyType = isLegacyEncryptionType(type) ? type : 'Aes256';
-        const current = get().encryptionConfig.type;
-        const shapes: EncryptionType[] = isLegacyEncryptionType(current)
-          ? [legacyType, 'Enabled']
-          : ['Enabled', legacyType];
-        const payload = (shape: EncryptionType) => ({
-          '@type': shape,
+        notUpdated = await send({
+          '@type': 'Enabled',
           publicKey: publicKeyId,
           encryptOnAppend,
           allowSpamTraining,
         });
-        const isTypeRefused = (err: SetError) =>
-          Boolean(err.properties?.includes('encryptionAtRest')) &&
-          (!err.description || err.description.includes('@type'));
-
-        notUpdated = await send(payload(shapes[0]));
-        if (notUpdated && isTypeRefused(notUpdated)) {
-          notUpdated = await send(payload(shapes[1]));
-        }
       }
 
       if (notUpdated) {
@@ -864,7 +839,7 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
         key: input.key,
       };
 
-      // Stalwart 1.0.2 and later read the addresses and the expiry from the
+      // Stalwart reads the addresses and the expiry from the
       // key itself and refuse any value here ("Cannot modify server set
       // property"), even an empty one. They are only sent when a caller names
       // them, and both are dropped in one retry when the server refuses one
@@ -972,3 +947,7 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
     error: null,
   }),
 }));
+
+registerAccountStore('accountSecurity', {
+  clear: () => useAccountSecurityStore.getState().clearState(),
+});

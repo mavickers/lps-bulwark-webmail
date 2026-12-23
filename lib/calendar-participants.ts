@@ -1,6 +1,7 @@
+import { calendarEmail, matchingParticipant, participantMatchesEmail } from './calendar-address';
 import type { CalendarEvent, CalendarParticipant } from '@/lib/jmap/types';
-import { generateUUID } from '@/lib/utils';
-import { jmapErrorType } from '@/lib/jmap/jmap-error';
+import { generateUUID } from '@/lib/uuid';
+import { jmapErrorType } from '@/lib/jmap/core/errors';
 
 export interface ParticipantInfo {
   id: string;
@@ -32,30 +33,11 @@ export function participantLimitOf(error: unknown): number | null {
   return match ? Number(match[1]) : null;
 }
 
-/**
- * Check if a participant matches any of the given email addresses.
- * Checks p.email, p.calendarAddress (mailto:...), and p.sendTo values.
- */
-function participantMatchesEmail(p: CalendarParticipant, lowerEmails: string[]): boolean {
-  if (p.email && lowerEmails.includes(p.email.toLowerCase())) return true;
-  if (p.calendarAddress) {
-    const addr = p.calendarAddress.replace(/^mailto:/i, '').toLowerCase();
-    if (addr && lowerEmails.includes(addr)) return true;
-  }
-  if (p.sendTo) {
-    for (const addr of Object.values(p.sendTo)) {
-      const normalized = addr.replace(/^mailto:/i, '').toLowerCase();
-      if (normalized && lowerEmails.includes(normalized)) return true;
-    }
-  }
-  return false;
-}
-
 /** Best-effort scheduling address for a participant, without the mailto: scheme. */
 function getParticipantEmail(p: CalendarParticipant): string {
   if (p.email) return p.email;
-  if (p.calendarAddress) return p.calendarAddress.replace(/^mailto:/i, '');
-  if (p.sendTo?.imip) return p.sendTo.imip.replace(/^mailto:/i, '');
+  if (p.calendarAddress) return calendarEmail(p.calendarAddress);
+  if (p.sendTo?.imip) return calendarEmail(p.sendTo.imip);
   return '';
 }
 
@@ -68,11 +50,11 @@ function getParticipantEmail(p: CalendarParticipant): string {
 export function getEventOrganizerEmails(event: CalendarEvent): string[] {
   const emails: string[] = [];
   if (event.organizerCalendarAddress) {
-    emails.push(event.organizerCalendarAddress.replace(/^mailto:/i, '').toLowerCase());
+    emails.push(calendarEmail(event.organizerCalendarAddress).toLowerCase());
   }
   if (event.replyTo) {
     for (const addr of Object.values(event.replyTo)) {
-      emails.push(addr.replace(/^mailto:/i, '').toLowerCase());
+      emails.push(calendarEmail(addr).toLowerCase());
     }
   }
   return emails.filter(Boolean);
@@ -119,24 +101,15 @@ export function isOrganizer(event: CalendarEvent, userEmails: string[]): boolean
 }
 
 export function getUserParticipantId(event: CalendarEvent, userEmails: string[]): string | null {
-  if (!event.participants) return null;
-  const lower = userEmails.map(e => e.toLowerCase());
-  for (const [id, p] of Object.entries(event.participants)) {
-    if (participantMatchesEmail(p, lower)) return id;
-  }
-  return null;
+  return matchingParticipant(event, userEmails)?.id ?? null;
 }
 
 export function getUserStatus(
   event: CalendarEvent,
   userEmails: string[]
 ): CalendarParticipant['participationStatus'] | null {
-  if (!event.participants) return null;
-  const lower = userEmails.map(e => e.toLowerCase());
-  for (const p of Object.values(event.participants)) {
-    if (participantMatchesEmail(p, lower)) return p.participationStatus;
-  }
-  return null;
+  const match = matchingParticipant(event, userEmails);
+  return match ? match.participant.participationStatus : null;
 }
 
 /**
@@ -362,7 +335,7 @@ function participantsByAddress(
  */
 export function buildParticipantMap(
   organizer: { name: string; email: string; sentBy?: string },
-  attendees: { name: string; email: string; optional?: boolean }[],
+  attendees: { name: string; email: string; optional?: boolean; kind?: 'resource' | 'location' }[],
   existing?: CalendarEvent['participants'] | null,
   options: { askAgain?: boolean; userEmails?: string[] } = {},
 ): Record<string, Partial<CalendarParticipant>> {
@@ -421,7 +394,7 @@ export function buildParticipantMap(
       participationStatus: (options.askAgain && !own.has(key) ? undefined : known.get(key)?.status) ?? 'needs-action',
       scheduleAgent: 'server',
       expectReply: true,
-      kind: 'individual',
+      kind: a.kind ?? existing?.[known.get(key)?.id ?? '']?.kind ?? 'individual',
     };
   });
 
@@ -442,13 +415,30 @@ export function eventOrganizer(event: CalendarEvent): { name: string; email: str
 }
 
 /**
+ * Whether an event read from an iCalendar file names an organizer other than
+ * the user and does not invite the user: a published event such as a ticket
+ * (RFC 5546 PUBLISH, or a file without METHOD), not an invitation. Kept as
+ * is, it would be stored as someone else's event (`isOrigin` false), which
+ * the user may not invite anyone to. False when the user's addresses are
+ * not known, since then an invitation cannot be told apart.
+ */
+export function isForeignPublication(event: Partial<CalendarEvent>, userEmails: string[]): boolean {
+  if (userEmails.length === 0) return false;
+  const full = event as CalendarEvent;
+  if (!eventOrganizer(full)) return false;
+  if (isOrganizer(full, userEmails)) return false;
+  const lower = userEmails.map((e) => e.toLowerCase());
+  return !Object.values(event.participants ?? {}).some((p) => participantMatchesEmail(p, lower));
+}
+
+/**
  * Whether the user writes `event` as its organizer: they organize it under
  * any of `userEmails`, or would on saving it with attendees (an event that
  * names no organizer gets the user, participantFieldsToSave), or the event
  * is its organizer's own copy in someone else's account the user writes to -
  * a calendar shared with them, a group's. Stalwart schedules a change from
  * the addresses of the account the event is in, and `isOrigin` is its word
- * that the event's organizer is one of them (0.16 and 1.0 alike): a
+ * that the event's organizer is one of them: a
  * sharee's move of the owner's meeting goes out from the owner. An
  * invitation in that account is `isOrigin: false` and stays the account's
  * own answer to make. Decides whether a change of when the event happens
@@ -519,7 +509,7 @@ export interface ParticipantSaveContext {
  * occurrences). Only an event without an organizer gets the user, and only
  * then is `organizerCalendarAddress` written. Stalwart takes the iCalendar
  * ORGANIZER from it, and from the owner participant when it is not set
- * (0.16 and 1.0 alike), so an event that has an organizer keeps it either
+ * so an event that has an organizer keeps it either
  * way. Participants that stay keep their id and answer
  * (buildParticipantMap), unless the user as the organizer moves the event
  * or changes its recurrence: then the other attendees are asked again, as
@@ -533,7 +523,7 @@ export interface ParticipantSaveContext {
  */
 export function participantFieldsToSave(
   event: CalendarEvent | null | undefined,
-  attendees: { name: string; email: string; optional?: boolean }[],
+  attendees: { name: string; email: string; optional?: boolean; kind?: 'resource' | 'location' }[],
   context: ParticipantSaveContext,
 ): Partial<Pick<CalendarEvent, 'participants' | 'organizerCalendarAddress' | 'replyTo'>> {
   const { userEmail, resolveName } = context;

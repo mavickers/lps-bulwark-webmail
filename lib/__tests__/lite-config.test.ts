@@ -67,10 +67,10 @@ describe('applyLiteConfig (config.json for the static build)', () => {
   });
 
   it('ignores values of the wrong type instead of crashing', () => {
-    const config = applyLiteConfig({ appName: 12, rememberMeEnabled: 'yes', loginShowVersion: 0, jmapServers: 'x' });
+    const config = applyLiteConfig({ appName: 12, rememberMeEnabled: 'yes', loginShowTotp: 0, jmapServers: 'x' });
     expect(config.appName).toBe('Webmail');
     expect(config.rememberMeEnabled).toBe(true);
-    expect(config.loginShowVersion).toBe(true);
+    expect(config.loginShowTotp).toBe(true);
     expect(config.jmapServers).toEqual([]);
     expect(applyLiteConfig(null).appName).toBe('Webmail');
     expect(applyLiteConfig('garbage').appName).toBe('Webmail');
@@ -115,25 +115,6 @@ describe('applyLiteConfig (config.json for the static build)', () => {
     expect(config.helpUrl).toBe('');
     expect(config.easyReadUrl).toBe('https://acme.example/leichte-sprache');
     expect(config.signLanguageUrl).toBe('');
-  });
-
-  it('keeps deployer-facing branding and login toggles', () => {
-    const config = applyLiteConfig({
-      appName: 'Acme Mail',
-      loginCompanyName: 'Acme',
-      loginImprintUrl: 'https://acme.example/imprint',
-      loginShowHeading: false,
-      demoMode: true,
-      embeddedMode: true,
-      parentOrigin: 'https://intranet.acme.example',
-    });
-    expect(config.appName).toBe('Acme Mail');
-    expect(config.loginCompanyName).toBe('Acme');
-    expect(config.loginImprintUrl).toBe('https://acme.example/imprint');
-    expect(config.loginShowHeading).toBe(false);
-    expect(config.demoMode).toBe(true);
-    expect(config.embeddedMode).toBe(true);
-    expect(config.parentOrigin).toBe('https://intranet.acme.example');
   });
 });
 

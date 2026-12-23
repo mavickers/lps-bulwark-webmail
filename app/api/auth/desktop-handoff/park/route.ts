@@ -13,6 +13,7 @@ import { JmapAuthVerificationError, verifyJmapAuth } from '@/lib/auth/verify-jma
 import { DEFAULT_CLIENT_ID } from '@/lib/oauth/token-exchange';
 import { readFileEnv } from '@/lib/read-file-env';
 import { rejectCrossOriginRequest } from '@/lib/security/same-origin';
+import { readJsonBody } from '@/lib/api/json-body';
 
 // The desktop app's "Sign in with your browser", on the browser's side, after the user
 // said yes. /check tested the password; until now it has only been in the page. It goes
@@ -40,7 +41,7 @@ export async function POST(request: NextRequest) {
   const crossOrigin = rejectCrossOriginRequest(request);
   if (crossOrigin) return crossOrigin;
   try {
-    const body = await request.json().catch(() => null);
+    const body = await readJsonBody(request);
     const challenge = body?.code_challenge;
     const state = typeof body?.state === 'string' ? body.state : '';
     const totp = typeof body?.totp === 'string' && body.totp ? body.totp : undefined;
@@ -110,6 +111,9 @@ export async function POST(request: NextRequest) {
     } else if (login.error === 'totp_required') {
       await refundLogin();
       return answer('totp_required', 401);
+    } else if (login.error === 'server_too_old') {
+      await refundLogin();
+      return answer('server_too_old', 409);
     } else if (totp) {
       await refundLogin();
       return answer('login_failed', 502);

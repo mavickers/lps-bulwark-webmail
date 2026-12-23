@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import { Puzzle } from "@/components/icons";
-import { useAuthStore, redirectToLogin, saveRedirectAfterLogin } from "@/stores/auth-store";
+import { useAuthStore } from "@/stores/auth-store";
+import { redirectToLogin, saveRedirectAfterLogin } from "@/stores/auth/login-redirect";
 import { useEmailStore } from "@/stores/email-store";
 import { usePluginStore } from "@/stores/plugin-store";
 import { NavigationRail } from "@/components/layout/navigation-rail";
@@ -23,7 +24,7 @@ import { useMountainViewShell } from "@/hooks/use-mountain-view-shell";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { findPage, subscribePages } from "@/lib/plugin-sandbox/pages";
 import { offersForSlot, subscribe as subscribeSlots } from "@/lib/plugin-sandbox/registry";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/cn";
 import { PluginPageSkeleton, PluginPageSkeletonBody } from "@/components/boot-skeleton/plugin-page-skeleton";
 import { useSkeletonLabels } from "@/components/boot-skeleton/use-skeleton-labels";
 
@@ -108,7 +109,7 @@ export function PluginPageApp({ linkSegments = [] }: PluginPageAppProps) {
   if (available) {
     content = (
       <div className={cn("flex-1 min-h-0", fillsPage ? "flex flex-col overflow-hidden" : "overflow-y-auto")} data-plugin-page={`${pluginId}/${pageId}`}>
-        <PluginIframeSlot key={`${pluginId}/${pageId}`} pluginId={pluginId} slot="app-page" extraProps={extraProps} fill={fillsPage} />
+        <PluginIframeSlot key={`${pluginId}/${pageId}`} pluginId={pluginId} slot="app-page" extraProps={extraProps} fill={fillsPage} heightKey={pageId} hostShowsTitle={isMobile && !isEmbedded} />
       </div>
     );
   } else if (!pluginsReady) {

@@ -2,6 +2,17 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthPage } from '../auth';
 
+// Admin texts come from the catalog (admin.*): render them in English.
+vi.mock('next-intl', async () => {
+  const { createTranslator } = await import('use-intl/core');
+  const messages = (await import('@/locales/en/common.json')).default;
+  return {
+    useTranslations: (namespace?: string) => createTranslator({ locale: 'en', messages, namespace: namespace as never }),
+    useLocale: () => 'en',
+    useFormatter: () => ({ dateTime: (d: Date | string) => String(d), relativeTime: (d: Date | string) => String(d), number: (n: number) => String(n) }),
+  };
+});
+
 // The "Additional admin accounts" list in Admin > Authentication > Admin access.
 
 const MAIL = 'https://mail.example.com';
@@ -100,7 +111,7 @@ describe('the additional admin accounts list', () => {
   it('cannot add an account while no mail server is configured', async () => {
     setConfig({ jmapServerUrl: '' });
     await renderSection();
-    expect(screen.getByText('Configure a mail server first (Settings > JMAP servers).')).toBeTruthy();
+    expect(screen.getByText('Configure a mail server first (Server > JMAP servers).')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Add account' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -115,6 +126,12 @@ describe('the additional admin accounts list', () => {
   it('says the list is ignored while Stalwart admin accounts is off', async () => {
     setConfig({ stalwartAdminAccess: 'off' });
     await renderSection();
-    expect(screen.getByText('Ignored while Stalwart admin accounts is set to Off.')).toBeTruthy();
+    // Once under the accounts and once under the admin groups, which follow the same setting.
+    expect(screen.getAllByText('Ignored while Stalwart admin accounts is set to Off.')).toHaveLength(2);
+  });
+
+  it('does not say so while Stalwart admin accounts is on', async () => {
+    await renderSection();
+    expect(screen.queryByText('Ignored while Stalwart admin accounts is set to Off.')).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import type { FilterRule, VacationForward } from '@/lib/jmap/sieve-types';
 import { generateScript } from '@/lib/sieve/generator';
@@ -119,6 +119,7 @@ describe('a rule made from a message, against the redirect limit', () => {
     // A message both match gets the new rule's forward first ...
     expect(await screen.findByText('forward_limit')).toBeInTheDocument();
     // ... unless the new rule stops.
+    fireEvent.click(screen.getByRole('button', { name: 'more_options' }));
     fireEvent.click(screen.getByLabelText('continue_rules'));
     expect(screen.queryByText('forward_limit')).toBeNull();
   });
@@ -136,6 +137,14 @@ describe('applying a rule made from a message to the mail already there', () => 
     { id: 'sent', name: 'Sent', role: 'sent' },
   ];
   const starRule: FilterRule = { ...forwardRule('new'), actions: [{ type: 'star' }] };
+
+  // Apply to comes with the count of matching mail, asked for 500 ms after the conditions settle.
+  beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+  afterEach(() => { vi.useRealTimers(); });
+  const applyTo = async () => {
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    return (await screen.findByLabelText('apply_to')) as HTMLSelectElement;
+  };
 
   function openFrom(sourceMailboxId: string) {
     const server = account([]);
@@ -166,13 +175,13 @@ describe('applying a rule made from a message to the mail already there', () => 
 
   it("offers the message's folder", async () => {
     openFrom('inbox');
-    const choice = (await screen.findByLabelText('apply_to', {}, { timeout: 3000 })) as HTMLSelectElement;
+    const choice = await applyTo();
     expect([...choice.options].map((o) => o.value)).toEqual(['new', 'folder', 'all']);
   });
 
   it('does not offer Sent when the message is in Sent, since sent mail is never sorted', async () => {
     openFrom('sent');
-    const choice = (await screen.findByLabelText('apply_to', {}, { timeout: 3000 })) as HTMLSelectElement;
+    const choice = await applyTo();
     expect([...choice.options].map((o) => o.value)).toEqual(['new', 'all']);
   });
 });

@@ -185,7 +185,7 @@ vi.mock('@/lib/plugin-hooks', () => ({
     onRecipientChipsChange: { transform: async (chips: unknown) => chips },
     onDraftChange: { emit: () => {} },
     onBeforeDraftAutoSave: { transform: async (draft: unknown) => draft },
-    onBeforeEmailSend: { intercept: async () => true, interceptOutcome: async () => 'allowed' },
+    onBeforeEmailSend: { intercept: async () => true, interceptOutcome: async () => 'allowed', interceptOutcomeTogether: async () => 'allowed' },
     onComposeSend: { takeOver: async () => 'default' },
     onTransformOutgoingEmail: { transform: async (email: unknown) => email },
   },
@@ -200,8 +200,10 @@ vi.mock('@/lib/email-sanitization', () => ({
   sanitizeSignatureHtmlForDisplay: (v: string) => v,
   sanitizeEmailHtml: (v: string) => v,
   sanitizePluginBodyHtml: (v: string) => v,
+}));
+vi.mock('@/lib/html-escape', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/html-escape')>()),
   escapeHtml: (v: string) => v,
-  parseHtmlSafely: (html: string) => new DOMParser().parseFromString(html, 'text/html'),
 }));
 
 vi.mock('@/lib/email-threading', () => ({
@@ -268,7 +270,7 @@ describe('reply signature above the quote (#842)', () => {
       render(<EmailComposer mode="reply" replyTo={REPLY_TO} onSend={onSend} />);
 
       const sent = await send(onSend);
-      expect(sent.body).toBe('\n\n-- \nSales team\n\nreply_line\n> Original text');
+      expect(sent.body).toBe('\n\n-- \nSales team\n\nreply_line\n\n> Original text');
     });
 
     it('swaps in the signature of the picked alias instead of the default one', async () => {
@@ -278,7 +280,7 @@ describe('reply signature above the quote (#842)', () => {
       render(<EmailComposer mode="replyAll" replyTo={REPLY_TO} onSend={onSend} />);
 
       const sent = await send(onSend);
-      expect(sent.body).toBe('\n\n-- \nSales team\n\nreply_line\n> Original text');
+      expect(sent.body).toBe('\n\n-- \nSales team\n\nreply_line\n\n> Original text');
     });
 
     it('signs a forward when the identities load after it opened', async () => {

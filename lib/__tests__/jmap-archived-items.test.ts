@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JMAPClient } from '../jmap/client';
-import { jmapErrorType } from '../jmap/jmap-error';
+import { jmapErrorType } from '../jmap/core/errors';
 import { ACCOUNT, LICENSE_REFUSAL, archivedEmail as fixtureEmail, bigArchive, fakeArchiveServer } from '../recovery/__tests__/fixtures';
 
 // The client drops items whose archivedUntil has passed by the real clock, so
@@ -16,7 +16,7 @@ function client(core: Record<string, number> = {}, stalwart = true) {
   const accounts = {
     [ACCOUNT]: {
       name: 'org-alice@example.org', isPersonal: true,
-      accountCapabilities: stalwart ? { 'urn:ietf:params:jmap:mail': {}, 'urn:stalwart:jmap': {} } : { 'urn:ietf:params:jmap:mail': {} },
+      accountCapabilities: stalwart ? { 'urn:ietf:params:jmap:mail': {}, 'urn:stalwart:jmap': {}, 'urn:ietf:params:jmap:principals:owner': {} } : { 'urn:ietf:params:jmap:mail': {} },
     },
   };
   Object.assign(c, {

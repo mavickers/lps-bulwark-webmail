@@ -13,6 +13,8 @@ export interface KeyboardShortcutHandlers {
   onCloseEmail?: () => void;
   /** `n`: open the next unread message below the current one (#514). */
   onNextUnread?: () => void;
+  /** `Space` / `Shift + Space`: page down / page up in the reading pane (#2154). */
+  onPageMessage?: (direction: 1 | -1) => void;
 
   // Email actions
   onReply?: () => void;
@@ -74,9 +76,9 @@ export interface UseKeyboardShortcutsOptions {
    */
   singleKeyShortcuts?: boolean;
   /**
-   * Where the arrow keys move the selection: only while the focus is in the
-   * message list, so they still scroll the reading pane or move a resize
-   * handle elsewhere on the page.
+   * Where the arrow keys and Ctrl/Cmd+A act: only while the focus is in the
+   * message list, so elsewhere they still scroll the reading pane, move a
+   * resize handle or select the page's text.
    */
   listSelector?: string;
   emails: Email[];
@@ -147,9 +149,10 @@ export function useKeyboardShortcuts({
       if (event.ctrlKey || event.metaKey) {
         switch (key) {
           case "a":
-            // Ctrl/Cmd + A: Select all. With nothing to select here (a Pro
-            // message tab) it stays the browser's select-all.
-            if (!h.onSelectAll) return;
+            // Ctrl/Cmd + A: Select all, from the message list only. With
+            // nothing to select here (a Pro message tab), or from the reading
+            // pane, it stays the browser's select-all (#1993).
+            if (!h.onSelectAll || !isEventInside(event, listSelector)) return;
             event.preventDefault();
             run("select-all", h.onSelectAll);
             return;
@@ -261,6 +264,7 @@ export function useKeyboardShortcuts({
           break;
 
         case "#":
+        case "d":
         case "delete":
         case "backspace":
           if (hasBatchTarget) {
@@ -341,6 +345,17 @@ export function useKeyboardShortcuts({
           if (!event.shiftKey && h.onNextUnread) {
             event.preventDefault();
             run("next-unread", h.onNextUnread);
+          }
+          break;
+
+        // Reading pane paging: Space / Shift+Space (#2154)
+        case " ":
+          if (isActivatableEventTarget(event)) break;
+          if (selectedEmailId && h.onPageMessage) {
+            event.preventDefault();
+            const page = h.onPageMessage;
+            const direction: 1 | -1 = event.shiftKey ? -1 : 1;
+            run(direction === 1 ? "page-down-message" : "page-up-message", () => page(direction));
           }
           break;
       }

@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { getLocaleDirection } from "@/i18n/direction";
-import { Geist, Geist_Mono, Hanken_Grotesk } from "next/font/google";
+import { Hanken_Grotesk } from "next/font/google";
 import { headers } from "next/headers";
 import { getLocale, getTranslations } from "next-intl/server";
 import { ServiceWorkerRegistration } from "@/components/service-worker-registration";
@@ -18,13 +18,14 @@ import {
 } from "@/lib/admin/domain-branding";
 import { withBasePath } from "@/lib/browser-navigation";
 import { loginBackdropAttributes, loginBackdropCss, resolveLoginBackdrop, type LoginBackdrop } from "@/lib/login-backdrop";
+import { parseThemeFonts, themeFontsCss } from "@/lib/theme-fonts";
 import { locales, defaultLocale } from "@/i18n/routing";
 import { IS_LITE, LITE_MOUNT_GLOBAL } from "@/lib/lite";
 import { accessibilityBootScript } from "@/lib/accessibility-settings";
 import { bootSkeletonScript } from "@/lib/boot-skeleton/boot-script";
 import { WindowControlsHost } from "@/components/layout/window-controls-host";
 import "../globals.css";
-import "../print.css";
+// Small, and has to hold from the first frame in the desktop app (lib/desktop/boot.ts).
 import "../desktop.css";
 import { desktopBootScript } from "@/lib/desktop/boot";
 import { appLockBootScript } from "@/lib/app-lock/state";
@@ -43,16 +44,6 @@ async function resolveRequestLocale(): Promise<string> {
   const seg = pathname.split("/").find((s) => (locales as readonly string[]).includes(s));
   return seg ?? (await getLocale());
 }
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
 
 // The "Flat fields" theme's family. Not preloaded and no metric-adjusted
 // fallback: the file is only fetched once that theme renders text in it, and
@@ -313,6 +304,7 @@ export default async function RootLayout({
   let paletteCss = "";
   let backdropCss = "";
   let backdropAttrs: Record<string, string> = {};
+  let fontsCss = "";
   if (IS_LITE) {
     // Static export: no request, no nonce, no admin config.
     parentOrigin = process.env.NEXT_PUBLIC_PARENT_ORIGIN || "";
@@ -331,6 +323,8 @@ export default async function RootLayout({
     const backdrop = await loginBackdrop();
     backdropCss = loginBackdropCss(backdrop, withBasePath);
     backdropAttrs = loginBackdropAttributes(backdrop);
+    // Fonts the admin listed for themes (#1277), for every page and the login.
+    fontsCss = themeFontsCss(parseThemeFonts(configManager.get<unknown>("themeFonts", [])), withBasePath);
   }
   const appName = await brandedAppName();
 
@@ -348,6 +342,9 @@ export default async function RootLayout({
         )}
         {backdropCss && (
           <style id="login-backdrop" nonce={nonce} dangerouslySetInnerHTML={{ __html: backdropCss }} />
+        )}
+        {fontsCss && (
+          <style id="theme-fonts" nonce={nonce} dangerouslySetInnerHTML={{ __html: fontsCss }} />
         )}
         <script
           nonce={nonce}
@@ -377,7 +374,7 @@ export default async function RootLayout({
         />
       </head>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${hankenGrotesk.variable} antialiased`}
+        className={`${hankenGrotesk.variable} antialiased`}
       >
         <ServiceWorkerRegistration />
         <WindowControlsHost />

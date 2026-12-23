@@ -1,8 +1,9 @@
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import type { FilterRule } from '@/lib/jmap/sieve-types';
 import en from '@/locales/en/common.json';
 import { RuleEditor } from '../rule-editor';
+import { useSettingsStore } from '@/stores/settings-store';
 
 vi.mock('next-intl', async () => {
   const { createTranslator } = await import('use-intl/core');
@@ -33,14 +34,118 @@ function existing(overrides: Partial<FilterRule> = {}): FilterRule {
   };
 }
 
+const pick = (title: string) => fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${title}`) }));
+const addAction = (key: string) => fireEvent.change(screen.getByLabelText('Add an action'), { target: { value: key } });
+const actionRows = () => [...document.querySelectorAll('[data-action]')].map((el) => el.getAttribute('data-action'));
+const moreOptions = () => fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+
+// The editor asks for the mail a rule would catch 500 ms after the conditions stop changing. The
+// timers are fake but still run with the clock, so the waits of the queries below work as usual.
+beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+afterEach(() => { vi.useRealTimers(); });
+const afterPreviewPause = () => act(async () => { await vi.advanceTimersByTimeAsync(500); });
+
+// ui-pass settings-03: a new rule starts from what should happen, then asks
+// which mail; the editor shows the actions the rule has, not all of them.
+describe('starting a new rule from what should happen', () => {
+  it('offers the common things to do, and Something else', () => {
+    useSettingsStore.setState({ emailKeywords: [] } as never);
+    render(<RuleEditor mailboxes={[]} onSave={() => {}} onClose={() => {}} />);
+    expect(screen.getByText(filters.editor.pick_question)).toBeTruthy();
+    expect([...document.querySelectorAll('[data-intent]')].map((el) => el.getAttribute('data-intent')))
+      .toEqual(['move', 'star', 'read', 'forward', 'delete', 'other']);
+    expect(screen.queryByLabelText('Condition value')).toBeNull();
+  });
+
+  it('offers tagging once there are tags, and asks for words in the subject first', () => {
+    useSettingsStore.setState({ emailKeywords: [{ id: 'work', label: 'Work', color: 'blue' }] } as never);
+    render(<RuleEditor mailboxes={[]} onSave={() => {}} onClose={() => {}} />);
+    pick('Tag mail about a topic');
+    expect(actionRows()).toEqual(['tag']);
+    expect((screen.getByLabelText('Condition 1') as HTMLSelectElement).value).toBe('subject');
+    useSettingsStore.setState({ emailKeywords: [] } as never);
+  });
+
+  it('shows only the chosen action, with the folder field it needs', () => {
+    render(<RuleEditor mailboxes={[]} onSave={() => {}} onClose={() => {}} />);
+    pick('Move mail into a folder');
+    expect(actionRows()).toEqual(['move']);
+    expect(screen.getByRole('button', { name: 'Select folder' })).toBeTruthy();
+    expect(screen.queryByLabelText('Forward to email address')).toBeNull();
+    expect((screen.getByLabelText('Condition 1') as HTMLSelectElement).value).toBe('from');
+  });
+
+  it('deletes into the Trash, where the mail can still be found', () => {
+    const onSave = vi.fn();
+    render(<RuleEditor mailboxes={[{ id: 'bin', name: 'Trash', role: 'trash' } as never]} onSave={onSave} onClose={() => {}} />);
+    pick('Delete mail from a sender');
+    fireEvent.change(screen.getByLabelText('Condition value'), { target: { value: 'spam@acme.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave.mock.calls[0][0].actions).toEqual([{ type: 'move', mailboxId: 'bin', value: 'Trash' }]);
+  });
+
+  it('drops the mail without a Trash folder', () => {
+    render(<RuleEditor mailboxes={[]} onSave={() => {}} onClose={() => {}} />);
+    pick('Delete mail from a sender');
+    expect(actionRows()).toEqual(['discard']);
+  });
+
+  it('starts Something else with no action and goes back to the choice, keeping what was typed', () => {
+    render(<RuleEditor mailboxes={[]} onSave={() => {}} onClose={() => {}} />);
+    pick('Something else');
+    expect(actionRows()).toEqual([]);
+    fireEvent.change(screen.getByLabelText('Condition value'), { target: { value: 'acme.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    pick('Star mail from someone important');
+    expect(actionRows()).toEqual(['star']);
+    expect(screen.getByLabelText('Condition value')).toHaveValue('acme.com');
+  });
+
+  it('keeps the conditions of a rule made from a message', () => {
+    render(
+      <RuleEditor
+        initialRule={existing({ id: 'p', conditions: [{ field: 'subject', comparator: 'contains', value: 'Invoice' }], actions: [{ type: 'move', value: '' }] })}
+        mailboxes={[]}
+        onSave={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    pick('Star mail from someone important');
+    expect((screen.getByLabelText('Condition 1') as HTMLSelectElement).value).toBe('subject');
+    expect(screen.getByLabelText('Condition value')).toHaveValue('Invoice');
+  });
+
+  it('closes on Escape right after the choice, with nothing typed, and asks once something was', async () => {
+    const onClose = vi.fn();
+    const { unmount } = render(<RuleEditor mailboxes={[]} onSave={() => {}} onClose={onClose} />);
+    pick('Star mail from someone important');
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    unmount();
+
+    render(<RuleEditor mailboxes={[]} onSave={() => {}} onClose={onClose} />);
+    pick('Star mail from someone important');
+    fireEvent.change(screen.getByLabelText('Condition value'), { target: { value: 'boss@acme.com' } });
+    onClose.mockClear();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(await screen.findByRole('button', { name: 'Discard' })).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('offers no forwarding where the server forwards nothing', () => {
+    render(<RuleEditor mailboxes={[]} maxRedirects={0} onSave={() => {}} onClose={() => {}} />);
+    expect(document.querySelector('[data-intent="forward"]')).toBeNull();
+  });
+});
+
 describe('RuleEditor', () => {
-  it('makes a rule from ticked actions and names it after what it does when the name is left empty', () => {
+  it('makes a rule from the chosen actions and names it after what it does when the name is left empty', () => {
     const onSave = vi.fn();
     render(<RuleEditor mailboxes={[]} onSave={onSave} onClose={() => {}} />);
+    pick('Mark mail as read');
 
     fireEvent.change(screen.getByLabelText('Condition value'), { target: { value: 'news@acme.com' } });
-    fireEvent.click(screen.getByLabelText('Mark as read'));
-    fireEvent.click(screen.getByLabelText('Star message'));
+    addAction('star');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(onSave).toHaveBeenCalledTimes(1);
@@ -50,21 +155,41 @@ describe('RuleEditor', () => {
     expect(saved.name).toBe('From news@acme.com → Mark as read, Star message');
   });
 
-  it('opens a rule with its actions ticked', () => {
+  it('opens a rule with its own actions, and offers the others to add', () => {
     render(<RuleEditor rule={existing({ actions: [{ type: 'star' }] })} mailboxes={[]} onSave={() => {}} onClose={() => {}} />);
-    expect((screen.getByLabelText('Star message') as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByLabelText('Mark as read') as HTMLInputElement).checked).toBe(false);
+    expect(actionRows()).toEqual(['star']);
+    const add = screen.getByLabelText('Add an action') as HTMLSelectElement;
+    expect([...add.options].map((o) => o.value)).toContain('markRead');
+    expect([...add.options].map((o) => o.value)).not.toContain('star');
+  });
+
+  it('removes an action', () => {
+    const onSave = vi.fn();
+    render(<RuleEditor rule={existing({ actions: [{ type: 'star' }, { type: 'mark_read' }] })} mailboxes={[]} onSave={onSave} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Star message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave.mock.calls[0][0].actions).toEqual([{ type: 'mark_read' }]);
   });
 
   it('does not let a deleting rule also move the message', () => {
     render(<RuleEditor rule={existing({ actions: [{ type: 'discard' }] })} mailboxes={[]} onSave={() => {}} onClose={() => {}} />);
-    expect((screen.getByLabelText('Move to folder') as HTMLInputElement).disabled).toBe(true);
+    const move = [...(screen.getByLabelText('Add an action') as HTMLSelectElement).options].find((o) => o.value === 'move')!;
+    expect(move.disabled).toBe(true);
+  });
+
+  it('keeps the rarely changed options under More options, open when the rule uses one', () => {
+    const { unmount } = render(<RuleEditor rule={existing()} mailboxes={[]} onSave={() => {}} onClose={() => {}} />);
+    expect(screen.getByLabelText('Skip this rule')).not.toBeVisible();
+    unmount();
+    render(<RuleEditor rule={existing({ enabled: false })} mailboxes={[]} onSave={() => {}} onClose={() => {}} />);
+    expect(screen.getByLabelText('Skip this rule')).toBeVisible();
   });
 
   it('stops later rules when "Continue to apply other rules" is unticked, and can skip the rule', () => {
     const onSave = vi.fn();
     render(<RuleEditor rule={existing()} mailboxes={[]} onSave={onSave} onClose={() => {}} />);
 
+    moreOptions();
     fireEvent.click(screen.getByLabelText('Continue to apply other rules'));
     fireEvent.click(screen.getByLabelText('Skip this rule'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -91,10 +216,21 @@ describe('RuleEditor', () => {
     });
     render(<RuleEditor rule={existing()} mailboxes={[]} previewMatches={previewMatches} onSave={() => {}} onClose={() => {}} />);
 
-    const summary = await screen.findByText('1 message matches', {}, { timeout: 3000 });
+    await afterPreviewPause();
+    const summary = await screen.findByText('1 message matches');
     expect(previewMatches.mock.calls[0][0].conditions).toEqual([{ field: 'from', comparator: 'contains', value: 'revolut.com' }]);
     fireEvent.click(summary);
     await waitFor(() => expect(screen.getByText('Your account statement is available')).toBeTruthy());
+  });
+
+  it('says that the rule skips flagged mail it matches, until spam is included (#2076)', async () => {
+    const previewMatches = vi.fn().mockResolvedValue({ items: [], total: 2, complete: true, spamBypassed: true });
+    const move = { ...existing(), actions: [{ type: 'move' as const, value: 'News' }] };
+    render(<RuleEditor rule={move} mailboxes={[]} previewMatches={previewMatches} onSave={() => {}} onClose={() => {}} />);
+    await afterPreviewPause();
+    expect(await screen.findByText(en.settings.filters.include_spam_hint)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(en.settings.filters.include_spam));
+    expect(screen.queryByText(en.settings.filters.include_spam_hint)).toBeNull();
   });
 
   it('announces the count in the live region that announced the search, so a screen reader hears it', async () => {
@@ -102,7 +238,8 @@ describe('RuleEditor', () => {
     render(<RuleEditor rule={existing()} mailboxes={[]} previewMatches={previewMatches} onSave={() => {}} onClose={() => {}} />);
     const region = screen.getByText(en.settings.filters.editor.checking).closest('[aria-live]');
     expect(region).not.toBeNull();
-    await screen.findByText('4 messages match', {}, { timeout: 3000 });
+    await afterPreviewPause();
+    await screen.findByText('4 messages match');
     expect(region!.isConnected).toBe(true);
     expect(region!.textContent).toBe('4 messages match');
   });
@@ -114,7 +251,8 @@ describe('RuleEditor', () => {
       <RuleEditor rule={existing()} mailboxes={[]} previewMatches={previewMatches} offerApplyToExisting applyExistingFolder="Inbox" onSave={onSave} onClose={() => {}} />,
     );
 
-    const choice = (await screen.findByLabelText('Apply to', {}, { timeout: 3000 })) as HTMLSelectElement;
+    await afterPreviewPause();
+    const choice = (await screen.findByLabelText('Apply to')) as HTMLSelectElement;
     expect([...choice.options].map((o) => o.textContent)).toEqual(['New mail only', 'New mail and Inbox (3)', 'New mail and all mail (7)']);
     expect(choice.value).toBe('new');
     fireEvent.change(choice, { target: { value: 'all' } });
@@ -128,7 +266,8 @@ describe('RuleEditor', () => {
     render(
       <RuleEditor rule={existing()} mailboxes={[]} previewMatches={previewMatches} offerApplyToExisting applyExistingFolder="Inbox" onSave={() => {}} onClose={() => {}} />,
     );
-    const choice = (await screen.findByLabelText('Apply to', {}, { timeout: 3000 })) as HTMLSelectElement;
+    await afterPreviewPause();
+    const choice = (await screen.findByLabelText('Apply to')) as HTMLSelectElement;
     expect([...choice.options].map((o) => o.textContent)).toEqual(['New mail only', 'New mail and Inbox (40+)', 'New mail and all mail (1000+)']);
   });
 
@@ -145,15 +284,16 @@ describe('RuleEditor', () => {
         onClose={() => {}}
       />,
     );
-    await screen.findByText('7 messages match', {}, { timeout: 3000 });
+    await afterPreviewPause();
+    await screen.findByText('7 messages match');
     expect(screen.queryByLabelText('Apply to')).toBeNull();
   });
 
   it('treats a value of only commas as empty instead of saving a rule the server rejects', () => {
     const onSave = vi.fn();
     render(<RuleEditor mailboxes={[]} onSave={onSave} onClose={() => {}} />);
+    pick('Star mail from someone important');
     fireEvent.change(screen.getByLabelText('Condition value'), { target: { value: ' , ,' } });
-    fireEvent.click(screen.getByLabelText('Star message'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(onSave).not.toHaveBeenCalled();
     expect(screen.getByRole('alert').textContent).toBe(filters.validation_empty_conditions);
@@ -169,7 +309,7 @@ describe('RuleEditor', () => {
     expect(screen.getByRole('alert').textContent).toBe('Enter a file extension, such as pdf');
   });
 
-  it('asks to untick one of two contradicting actions carried over from an older rule', () => {
+  it('asks to remove one of two contradicting actions carried over from an older rule', () => {
     const onSave = vi.fn();
     render(
       <RuleEditor
@@ -182,7 +322,7 @@ describe('RuleEditor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(onSave).not.toHaveBeenCalled();
     expect(screen.getByRole('alert').textContent).toBe(filters.editor.action_conflict);
-    fireEvent.click(screen.getByLabelText('Discard (delete silently)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Discard (delete silently)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(onSave.mock.calls[0][0].actions).toEqual([{ type: 'move', value: 'News', mailboxId: 'news' }]);
   });
@@ -192,7 +332,8 @@ describe('RuleEditor', () => {
     render(
       <RuleEditor rule={existing()} mailboxes={[]} previewMatches={previewMatches} offerApplyToExisting applyExistingFolder="Inbox" onSave={() => {}} onClose={() => {}} />,
     );
-    await screen.findByText('No recent messages match', {}, { timeout: 3000 });
+    await afterPreviewPause();
+    await screen.findByText('No recent messages match');
     const choice = screen.getByLabelText('Apply to') as HTMLSelectElement;
     expect([...choice.options].map((o) => o.textContent)).toEqual(['New mail only', 'New mail and Inbox', 'New mail and all mail']);
   });
@@ -216,7 +357,8 @@ describe('RuleEditor', () => {
 
     it('asks first, naming how many messages go to Trash, and saves only when confirmed', async () => {
       const onSave = renderWith({ total: 7, complete: true, inFolder: 3 });
-      const choice = (await screen.findByLabelText('Apply to', {}, { timeout: 3000 })) as HTMLSelectElement;
+      await afterPreviewPause();
+      const choice = (await screen.findByLabelText('Apply to')) as HTMLSelectElement;
       fireEvent.change(choice, { target: { value: 'folder' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -229,7 +371,8 @@ describe('RuleEditor', () => {
 
     it('does not save when the question is cancelled', async () => {
       const onSave = renderWith({ total: 1, complete: true, inFolder: 1 });
-      const choice = (await screen.findByLabelText('Apply to', {}, { timeout: 3000 })) as HTMLSelectElement;
+      await afterPreviewPause();
+      const choice = (await screen.findByLabelText('Apply to')) as HTMLSelectElement;
       fireEvent.change(choice, { target: { value: 'all' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -242,7 +385,8 @@ describe('RuleEditor', () => {
 
     it('says the count is a lower bound when the scan stopped early', async () => {
       renderWith({ total: 1000, complete: false, inFolder: 40 });
-      const choice = (await screen.findByLabelText('Apply to', {}, { timeout: 3000 })) as HTMLSelectElement;
+      await afterPreviewPause();
+      const choice = (await screen.findByLabelText('Apply to')) as HTMLSelectElement;
       fireEvent.change(choice, { target: { value: 'all' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       expect(await screen.findByText('This moves 1,000+ existing messages to Trash.')).toBeTruthy();
@@ -250,7 +394,8 @@ describe('RuleEditor', () => {
 
     it('does not ask when the rule is for new mail only', async () => {
       const onSave = renderWith({ total: 7, complete: true, inFolder: 3 });
-      await screen.findByLabelText('Apply to', {}, { timeout: 3000 });
+      await afterPreviewPause();
+      await screen.findByLabelText('Apply to');
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ actions: [{ type: 'discard' }] }), { applyTo: 'new' });
       expect(screen.queryByText(filters.editor.trash_title)).toBeNull();
@@ -263,7 +408,8 @@ describe('RuleEditor', () => {
     render(
       <RuleEditor rule={existing()} mailboxes={[]} previewMatches={previewMatches} offerApplyToExisting applyExistingFolder="Inbox" onSave={onSave} onClose={() => {}} />,
     );
-    const choice = (await screen.findByLabelText('Apply to', {}, { timeout: 3000 })) as HTMLSelectElement;
+    await afterPreviewPause();
+    const choice = (await screen.findByLabelText('Apply to')) as HTMLSelectElement;
     fireEvent.change(choice, { target: { value: 'all' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(onSave).toHaveBeenCalledWith(expect.anything(), { applyTo: 'all' });
@@ -296,7 +442,7 @@ describe('RuleEditor', () => {
       />,
     );
     expect(screen.getByText(filters.editor.delivered_to_new_only)).toBeTruthy();
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    await afterPreviewPause();
     expect(previewMatches).not.toHaveBeenCalled();
     expect(screen.queryByText(filters.editor.checking)).toBeNull();
     expect(screen.queryByLabelText('Apply to')).toBeNull();
@@ -312,6 +458,7 @@ describe('RuleEditor', () => {
   it('says what is missing instead of saving an empty rule', () => {
     const onSave = vi.fn();
     render(<RuleEditor mailboxes={[]} onSave={onSave} onClose={() => {}} />);
+    pick('Something else');
     fireEvent.change(screen.getByLabelText('Condition value'), { target: { value: 'x' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(onSave).not.toHaveBeenCalled();

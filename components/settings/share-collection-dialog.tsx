@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Avatar } from "@/components/ui/avatar";
-import { Loader2, UserPlus, Trash2, ChevronDown, Share2 } from "@/components/icons";
+import { Loader2, ChevronDown, Share, X } from "@/components/icons";
 import { Dialog } from "@/components/ui/dialog";
 import type { IJMAPClient } from "@/lib/jmap/client-interface";
 import type { Principal, PrincipalDirectoryStatus } from "@/lib/jmap/types";
@@ -14,6 +14,7 @@ import { toast } from "@/stores/toast-store";
 import { useRestriction } from "@/hooks/use-restriction";
 import { allowedLevels } from "@/lib/delegation/delegation";
 import { OrgLockedNote } from "./org-locked-note";
+import { shownErrorText } from "@/lib/error-message";
 
 interface ShareCollectionDialogProps {
   client: IJMAPClient;
@@ -92,7 +93,7 @@ export function ShareCollectionDialog({
       await onShare(principalId, rights);
       toast.success(t("share_updated"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("share_failed"));
+      toast.error(shownErrorText(err, t("share_failed")));
     } finally {
       setSavingId(null);
     }
@@ -104,7 +105,7 @@ export function ShareCollectionDialog({
       await onShare(principalId, null);
       toast.success(t("share_removed"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("share_failed"));
+      toast.error(shownErrorText(err, t("share_failed")));
     } finally {
       setSavingId(null);
     }
@@ -120,7 +121,7 @@ export function ShareCollectionDialog({
       setSearch("");
       toast.success(t("share_added"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("share_failed"));
+      toast.error(shownErrorText(err, t("share_failed")));
     } finally {
       setSavingId(null);
     }
@@ -149,7 +150,7 @@ export function ShareCollectionDialog({
       isOpen
       onClose={onClose}
       title={t("title", { name: collectionName })}
-      icon={<Share2 className="w-5 h-5 text-primary shrink-0 mt-1" />}
+      icon={<Share className="w-5 h-5 text-primary shrink-0 mt-1" />}
       size="lg"
       footer={<Button onClick={onClose}>{tCommon("close")}</Button>}
     >
@@ -219,7 +220,7 @@ export function ShareCollectionDialog({
                     >
                       {savingId === principalId
                         ? <Loader2 className="w-4 h-4 animate-spin" />
-                        : <Trash2 className="w-4 h-4" />}
+                        : <X className="w-4 h-4" />}
                     </button>
                   </li>
                 );
@@ -233,7 +234,7 @@ export function ShareCollectionDialog({
               onClick={() => setShowAdd(true)}
               className="w-full"
             >
-              <UserPlus className="w-4 h-4 me-2" />
+              <Share className="w-4 h-4 me-2" />
               {t("add_person")}
             </Button>
           )}

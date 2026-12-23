@@ -1,5 +1,7 @@
 import { generateCodeVerifier, generateCodeChallenge, generateState } from '@/lib/oauth/pkce';
 import { IS_LITE_STALWART, getLiteInjectedClientId } from '@/lib/lite';
+import { withoutTrailingSlashes } from '@/lib/http-url';
+import { discoveredStalwartFloor } from '@/lib/oauth/stalwart-floor';
 import {
   STALWART_LOOPBACK_REDIRECT_URI,
   readStalwartLoginResponse,
@@ -68,7 +70,9 @@ export type LiteLoginErrorCode =
   | 'invalid_credentials'
   | 'login_failed'
   | 'token_exchange_failed'
-  | 'refresh_rejected';
+  | 'refresh_rejected'
+  /** A Stalwart older than Bulwark supports (see discoveredStalwartFloor). */
+  | 'server_too_old';
 
 export class LiteLoginError extends Error {
   constructor(readonly code: LiteLoginErrorCode, readonly status?: number, detail?: string) {
@@ -150,10 +154,6 @@ const BASIC_KEY_PREFIX = 'bulwark-lite:basic:';
  * due anyway, and providers that gate refresh on `nbf` have opened by then.
  */
 const ACCESS_TOKEN_MIN_REMAINING_SECONDS = 60;
-
-function trimUrl(url: string): string {
-  return url.replace(/\/+$/, '');
-}
 
 function storage(kind: 'local' | 'session'): Storage | null {
   try {
@@ -542,7 +542,7 @@ export function saveLiteRefreshToken(
 }
 
 function storeRefreshToken(slot: number, entry: StoredRefreshToken, persistent: boolean): Promise<void> {
-  const value = { ...entry, serverUrl: trimUrl(entry.serverUrl) };
+  const value = { ...entry, serverUrl: withoutTrailingSlashes(entry.serverUrl) };
   const { refreshToken, ...fields } = value;
   return storeSealed(REFRESH_KEY_PREFIX, heldRefresh, slot, value, refreshToken, fields, persistent);
 }
@@ -722,7 +722,7 @@ async function adoptStoredAccessToken(slot: number): Promise<{ accessToken: stri
  * does not end the session.
  */
 export function saveLiteBasicSession(slot: number, entry: StoredBasicSession): void {
-  writeJson(storage('session'), `${BASIC_KEY_PREFIX}${slot}`, { ...entry, serverUrl: trimUrl(entry.serverUrl) });
+  writeJson(storage('session'), `${BASIC_KEY_PREFIX}${slot}`, { ...entry, serverUrl: withoutTrailingSlashes(entry.serverUrl) });
 }
 
 export function readLiteBasicSession(slot: number): StoredBasicSession | null {
@@ -765,7 +765,7 @@ async function revokeRefreshToken(entry: StoredRefreshToken): Promise<void> {
   // A token from an external provider is only revoked where its own
   // discovery said; Stalwart's own tokens can be looked up.
   const endpoint = entry.revocationEndpoint
-    ?? (entry.tokenEndpoint ? null : await discoverRevocationEndpoint(trimUrl(entry.serverUrl)));
+    ?? (entry.tokenEndpoint ? null : await discoverRevocationEndpoint(withoutTrailingSlashes(entry.serverUrl)));
   if (!endpoint) return;
   try {
     await fetch(endpoint, {
@@ -808,7 +808,7 @@ export async function revokeLiteSlot(slot: number, revoke = true): Promise<void>
 function isStalwartToken(entry: StoredRefreshToken): boolean {
   if (!entry.tokenEndpoint) return true;
   try {
-    return new URL(entry.tokenEndpoint).origin === new URL(trimUrl(entry.serverUrl)).origin;
+    return new URL(entry.tokenEndpoint).origin === new URL(withoutTrailingSlashes(entry.serverUrl)).origin;
   } catch {
     return false;
   }
@@ -963,6 +963,25 @@ async function requestLiteLoginCode(
 }
 
 /**
+ * Whether the server's own discovery document shows a Stalwart older than
+ * 1.0.3. Stalwart serves it to any origin.
+ */
+async function liteServerTooOld(base: string): Promise<boolean> {
+  try {
+    const response = await fetch(`${base}/.well-known/oauth-authorization-server`, { method: 'GET' });
+    if (!response.ok) return false;
+    return discoveredStalwartFloor(await response.json()) === 'too_old';
+  } catch {
+    return false;
+  }
+}
+
+/** The login refused the request: a Stalwart too old for Bulwark says so. */
+async function refusedLogin(base: string, refusal: LiteLoginError): Promise<never> {
+  throw (await liteServerTooOld(base)) ? new LiteLoginError('server_too_old', 409) : refusal;
+}
+
+/**
  * Password (+ optional TOTP) login against Stalwart's structured endpoint.
  * Mirrors app/api/auth/totp-token-exchange/route.ts, minus the server hop:
  * like it, the login registers a client of its own at a Stalwart 1.0 that
@@ -976,7 +995,7 @@ export async function liteTokenLogin(params: {
   redirectUri: string;
   clientId?: string;
 }): Promise<LiteTokens> {
-  const base = trimUrl(params.serverUrl);
+  const base = withoutTrailingSlashes(params.serverUrl);
   const explicitClientId = params.clientId || getLiteInjectedClientId();
   const registered = explicitClientId ? undefined : registeredClients.get(base);
   let client: LiteLoginClient = registered
@@ -985,14 +1004,17 @@ export async function liteTokenLogin(params: {
   const verifier = generateCodeVerifier();
   const challenge = await generateCodeChallenge(verifier);
 
-  let login = await requestLiteLoginCode(base, params, client, challenge);
+  const loginCode = (current: LiteLoginClient) => requestLiteLoginCode(base, params, current, challenge).catch((error: unknown) => (
+    error instanceof LiteLoginError && error.code === 'login_failed' ? refusedLogin(base, error) : Promise.reject(error)
+  ));
+  let login = await loginCode(client);
   // Stalwart 1.0 checks the client before the credentials, so the first
   // attempt costs no failed sign-in.
   if (login.kind === 'rejected' && login.error === 'invalid_client' && !explicitClientId && !registered) {
     const clientId = await registerLiteClient(base);
     if (clientId) {
       client = { clientId, redirectUri: STALWART_LOOPBACK_REDIRECT_URI };
-      login = await requestLiteLoginCode(base, params, client, challenge);
+      login = await loginCode(client);
     }
   }
   switch (login.kind) {
@@ -1003,7 +1025,10 @@ export async function liteTokenLogin(params: {
     case 'invalid_credentials':
       throw new LiteLoginError('invalid_credentials', 401);
     case 'rejected':
-      throw new LiteLoginError('login_failed', 400, [login.error, login.description].filter(Boolean).join(': '));
+      return refusedLogin(base, new LiteLoginError('login_failed', 400, [login.error, login.description].filter(Boolean).join(': ')));
+    default:
+      // An answer without its own case is no code: never the token exchange below.
+      throw new LiteLoginError('login_failed', 400);
   }
 
   const tokenResponse = await fetch(`${base}/auth/token`, {
@@ -1131,9 +1156,9 @@ const probeCache = new Map<string, Promise<boolean | null>>();
  * and fall back on `endpoint_missing`.
  */
 export function probeLiteTokenLogin(serverUrl: string): Promise<boolean | null> {
-  const base = trimUrl(serverUrl);
+  const base = withoutTrailingSlashes(serverUrl);
   if (!/^https?:\/\//.test(base)) return Promise.resolve(false);
-  // Served by Stalwart itself (an Application bundle, 0.16+): the page's own
+  // Served by Stalwart itself (an Application bundle): the page's own
   // origin has /api/auth. Probing would only log a 400 for the empty body.
   if (IS_LITE_STALWART && typeof window !== 'undefined' && base === window.location.origin) return Promise.resolve(true);
   let pending = probeCache.get(base);

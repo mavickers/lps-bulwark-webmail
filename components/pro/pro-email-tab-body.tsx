@@ -6,13 +6,18 @@ import { EmailViewer } from "@/components/email/email-viewer";
 import { MoveToDialog } from "@/components/email/move-to-dialog";
 import { ErrorBoundary, EmailViewerErrorFallback } from "@/components/error";
 import { useAuthStore } from "@/stores/auth-store";
-import { useEmailStore, resolveEmailBlobContext, bulkDeleteIsPermanent, restoreBatchesFor, type EmailActionSource, type EmailBlobContext, type EmailWriteSource } from "@/stores/email-store";
+import { useEmailStore } from "@/stores/email-store";
+import { resolveEmailBlobContext } from "@/stores/email/routing";
+import { bulkDeleteIsPermanent, currentLeaveView, deleteDestroysIn, folderToLeave } from "@/stores/email/deletes";
+import { shownMailboxName } from "@/lib/mailbox-label";
+import { restoreBatchesFor } from "@/stores/email/restore-points";
+import { type EmailActionSource, type EmailBlobContext, type EmailWriteSource } from "@/stores/email/types";
 import { useIdentityStore } from "@/stores/identity-store";
 import { useProMultiAccountIdentities } from "@/hooks/use-pro-multi-account-identities";
 import { useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts";
 import { useIsFocusedProTab } from "@/hooks/use-pane-context";
 import { findDraftIdentityIdForLogin } from "@/lib/draft-source";
-import { deliveryAddresses } from "@/lib/reply-identity";
+import { deliveryAddresses, resolveSharedMailboxEmail } from "@/lib/reply-identity";
 import { useSettingsStore } from "@/stores/settings-store";
 import { toast } from "@/stores/toast-store";
 import { useProTabStore, type ProComposeTabData, type ProEmailTabData, type ProReplyContext } from "@/stores/pro-tab-store";
@@ -25,14 +30,17 @@ import { buildReplySubject, buildForwardSubject } from "@/lib/subject-prefix";
 import { getQuoteBodies } from "@/lib/email-composer-utils";
 import { buildForwardAsAttachmentPayload } from "@/lib/forward-as-attachment";
 import { KEYWORD_PREFIX, KEYWORD_PREFIX_LEGACY, emailKeyFor } from "@/lib/thread-utils";
+import { withStar } from "@/lib/flag-colors";
 import { emailInMailbox } from "@/lib/move-targets";
 import { archiveInboxTarget } from "@/lib/archive-inbox";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/cn";
 import { getDraftComposerBody } from '@/lib/email-body-selection';
 import { messagePriorityFromHeaders } from '@/lib/message-priority';
 import { labelSourceHeaders, reopenedLabelChoice } from '@/lib/outgoing/classification';
+import { draftSignatureAtEnd } from '@/lib/compose/draft-signature';
 import { useArchiveActionEnabled } from '@/lib/archive-gate';
 import { confirmMailRemoval } from '@/lib/mail-removal-confirm';
+import { isFullCatalogReady, waitForFullCatalog } from '@/i18n/catalog-ready';
 import { useConfirmDialog } from '@/hooks/use-confirm-dialog';
 import { takeTabReply, useNotificationTabReply } from '@/lib/pwa-notify/tab-reply';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -142,6 +150,12 @@ function replyLogin(email: Email, source: EmailWriteSource): string | undefined 
 }
 
 export function buildReplyContext(email: Email, source: EmailWriteSource): ProReplyContext {
+  const emailStore = useEmailStore.getState();
+  const knownMailboxes = [
+    ...emailStore.mailboxes,
+    ...Object.values(emailStore.accountMailboxes).flat(),
+    ...Object.values(emailStore.accountSharedMailboxes).flat(),
+  ];
   return {
     phishingMarked: phishingMarkedNow(email),
     from: email.from,
@@ -150,6 +164,10 @@ export function buildReplyContext(email: Email, source: EmailWriteSource): ProRe
     cc: email.cc,
     bcc: email.bcc,
     deliveredTo: deliveryAddresses(email.headers),
+    sharedMailboxEmail: resolveSharedMailboxEmail(knownMailboxes, {
+      ownerAccountId: source.accountId ?? email.sourceAccountId,
+      email,
+    }),
     subject: email.subject,
     ...getQuoteBodies(email),
     receivedAt: email.receivedAt,
@@ -159,6 +177,14 @@ export function buildReplyContext(email: Email, source: EmailWriteSource): ProRe
     inReplyTo: email.inReplyTo,
     references: email.references,
     headers: labelSourceHeaders(email.headers),
+  };
+}
+
+/** Where the parts live a forward or a reply with attachments takes over. */
+function partsSource(target: Email, source: EmailWriteSource) {
+  return {
+    sourceAccountId: target.sourceAccountId ?? source.accountId,
+    sourceClientAccountId: replyLogin(target, source),
   };
 }
 
@@ -172,8 +198,7 @@ export function buildReplyContext(email: Email, source: EmailWriteSource): ProRe
 export function ProEmailView({ emailId, client: clientOverride, clientAccountId, accountId, onLoaded, onOpenCompose, liveState, onMailChanged, noAutomaticActions, conversation, onClose, onArchiveEmail, onMoveEmail, moveMailboxes, onTrashEmail, className }: ProEmailViewProps) {
   const t = useTranslations();
   const tNotifications = useTranslations('notifications');
-  const tRemove = useTranslations('email_list.confirm_remove');
-  const tP3 = useTranslations('mail_p3_actions');
+  const tRemove = useTranslations('remove_questions');
   const tActions = useTranslations('reader_actions');
   const { dialogProps: confirmDialogProps, confirm: confirmDialog } = useConfirmDialog();
   const archiveActionEnabled = useArchiveActionEnabled();
@@ -304,7 +329,8 @@ export function ProEmailView({ emailId, client: clientOverride, clientAccountId,
         emailId, clientOverride, accountId, blobSource: source, applied: false,
         promise: accountId || clientOverride
           ? client.getEmail(emailId, source.accountId)
-          : fetchEmailContent(client, emailId),
+          // Read only: the Mail tab's open message stays as it is.
+          : fetchEmailContent(client, emailId, undefined, { select: false }),
       };
       loadRef.current = load;
     }
@@ -381,9 +407,21 @@ export function ProEmailView({ emailId, client: clientOverride, clientAccountId,
     replyAllToMessage(email);
   }, [email, replyAllToMessage]);
 
+  const handleReplyWithAttachments = useCallback((all: boolean) => {
+    if (!email) return;
+    openComposeTab({
+      mode: all ? 'replyAll' : 'reply',
+      replyTo: { ...buildReplyContext(email, writeSource), ...partsSource(email, writeSource), attachOriginals: true },
+      sourceEmailId: email.id,
+      sourceEmailSource: writeSource,
+      title: buildReplySubject(email.subject || t('email_composer.new_message'), t('email_composer.prefix.reply')),
+    }, { source: email });
+  }, [email, openComposeTab, t, writeSource]);
+
   // A message window reads the message in its conversation (mail-p2-5).
   const disableThreading = useSettingsStore((s) => s.disableThreading);
-  const conversationView = !!conversation && !disableThreading;
+  const showConversationInReader = useSettingsStore((s) => s.showConversationInReader);
+  const conversationView = !!conversation && !disableThreading && showConversationInReader;
   const viewConversation = useViewConversation({ enabled: conversationView, email, source: blobSource, onChanged: onMailChanged });
 
   const forwardMessage = useCallback((target: Email) => {
@@ -391,8 +429,7 @@ export function ProEmailView({ emailId, client: clientOverride, clientAccountId,
       mode: 'forward',
       replyTo: {
         ...buildReplyContext(target, writeSource),
-        sourceAccountId: target.sourceAccountId ?? writeSource.accountId,
-        sourceClientAccountId: replyLogin(target, writeSource),
+        ...partsSource(target, writeSource),
       },
       sourceEmailId: target.id,
       sourceEmailSource: writeSource,
@@ -467,31 +504,37 @@ export function ProEmailView({ emailId, client: clientOverride, clientAccountId,
     // In Trash (and wherever deleting destroys mail) this is a delete for
     // good: ask the main window's question first, and tell the store so, or
     // it "moves" the message to the Trash it is already in.
-    const permanent = bulkDeleteIsPermanent(current);
+    // A copy in another folder too is taken out of the folder on screen, not destroyed.
+    const destroying = bulkDeleteIsPermanent(current);
+    const permanent = destroying && deleteDestroysIn(email, sourceFolders);
+    // The folder it leaves instead, as the store decides it (folderToLeave).
+    const leaving = permanent ? undefined : folderToLeave(email, sourceFolders, currentLeaveView(useEmailStore.getState()), () => false);
+    if ((permanent || leaving) && !isFullCatalogReady()) await waitForFullCatalog();
+    const leftFolder = leaving ? shownMailboxName(leaving, t) : undefined;
     if (permanent) {
       const confirmed = await confirmDialog({
-        title: tP3('delete_forever_title'),
-        message: tP3('delete_forever_message'),
+        title: tRemove('delete_forever_title'),
+        message: tRemove('delete_forever_message'),
         confirmText: tActions('delete_forever'),
         variant: 'destructive',
       });
       if (!confirmed) return;
-    } else if (!(await confirmMailRemoval('delete', 1, confirmDialog, tRemove))) {
+    } else if (!(await confirmMailRemoval('delete', 1, confirmDialog, tRemove, leftFolder ? tRemove('leave_line', { count: 1, folder: leftFolder }) : undefined, leftFolder))) {
       return;
     }
     // Where it was, for Undo; a delete for good has none.
     const restore = permanent ? null : restoreBatchesFor([email], client, restoreSource);
     try {
       // false: not deleted (a plugin stopped it), so the tab stays open.
-      if (await deleteEmail(client, email.id, permanent, emailKeyFor(email), { ...actionSource, email })) {
-        await offerMoveUndo('delete', client, restore, t, isPopoutWindow());
+      if (await deleteEmail(client, email.id, destroying, emailKeyFor(email), { ...actionSource, email })) {
+        await offerMoveUndo('delete', client, restore, t, isPopoutWindow(), leftFolder ? { leftFolder } : undefined);
         onClose();
       }
     } catch (err) {
       console.error('Delete failed:', err);
       toast.error(tNotifications('error_deleting'));
     }
-  }, [client, email, actionSource, sourceFolders, restoreSource, deleteEmail, onClose, onTrashEmail, t, tNotifications, tP3, tActions, confirmDialog, tRemove]);
+  }, [client, email, actionSource, sourceFolders, restoreSource, deleteEmail, onClose, onTrashEmail, t, tNotifications, tActions, confirmDialog, tRemove]);
 
   const handleArchive = useCallback(async () => {
     if (!client || !email) return;
@@ -536,13 +579,12 @@ export function ProEmailView({ emailId, client: clientOverride, clientAccountId,
       if (!(await toggleStar(client, email.id, emailKeyFor(email), { ...actionSource, email }))) return;
       onMailChanged?.();
       // Reflect locally - the viewer re-reads from email-store's selectedEmail
-      // shape only for the mail tab; here we update our local copy too.
-      setEmail((prev) => prev ? {
+      // shape only for the mail tab; here we update our local copy too, as
+      // long as it is still this message (a folder tab's reader may have
+      // moved on to another one meanwhile).
+      setEmail((prev) => prev && prev.id === email.id ? {
         ...prev,
-        keywords: {
-          ...prev.keywords,
-          $flagged: !prev.keywords?.$flagged,
-        },
+        keywords: withStar(prev.keywords, !prev.keywords?.$flagged),
       } : prev);
     } catch (err) {
       console.error('Toggle star failed:', err);
@@ -722,10 +764,12 @@ export function ProEmailView({ emailId, client: clientOverride, clientAccountId,
   }, [handleReply]);
 
   // Before an automatic sign-out: the typed quick reply is kept as a draft.
-  const handleSaveQuickReplyDraft = useCallback(async (body: string, extra?: { identityId?: string }) => {
-    if (!client || !email) return;
-    await saveQuickReplyDraft({
-      client, email, identities, body, replyPrefix: t('email_composer.prefix.reply'),
+  const handleSaveQuickReplyDraft = useCallback(async (body: string, extra?: { identityId?: string; email?: Email; login?: string }): Promise<string | void> => {
+    // A reply that did not go out names the message it answers (`email`).
+    const answered = extra?.email ?? email;
+    if (!client || !answered || !body.trim()) return;
+    return saveQuickReplyDraft({
+      client, email: answered, identities, body, replyPrefix: t('email_composer.prefix.reply'),
       pluginIdentityId: extra?.identityId,
     });
   }, [client, email, identities, t]);
@@ -759,6 +803,7 @@ export function ProEmailView({ emailId, client: clientOverride, clientAccountId,
         // Re-open in the format the draft was written in, as the classic
         // view does: without it the composer's setting decided.
         plainTextMode,
+        signatureAtEnd: draftSignatureAtEnd(email.headers),
         showCc: (email.cc?.length || 0) > 0,
         showBcc: (email.bcc?.length || 0) > 0,
         selectedIdentityId: matchedIdentityId,
@@ -809,6 +854,7 @@ export function ProEmailView({ emailId, client: clientOverride, clientAccountId,
           onReply={handleReply}
           onReplyAll={handleReplyAll}
           onForward={handleForward}
+          onReplyWithAttachments={handleReplyWithAttachments}
           onForwardAsAttachment={handleForwardAsAttachment}
           onDelete={handleDelete}
           onArchive={archiveActionEnabled ? handleArchive : undefined}
@@ -830,7 +876,7 @@ export function ProEmailView({ emailId, client: clientOverride, clientAccountId,
         />
       </ErrorBoundary>
       <ConfirmDialog {...confirmDialogProps} />
-      {inOwnWindow && <KeyboardShortcutsModal isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />}
+      {inOwnWindow && showShortcuts && <KeyboardShortcutsModal isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />}
       {inOwnWindow && (
         <MoveToDialog
           emails={moveDialogOpen && email ? [email] : []}

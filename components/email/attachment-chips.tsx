@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { FileText, FileSpreadsheet, FileImage, FileVideo, FileAudio, FileArchive, File as FileIcon } from "@/components/icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/cn";
 import { stripBidiControls } from "@/lib/bidi";
 import { isReportPart } from "@/lib/attachment-visibility";
 import type { Attachment, Email } from "@/lib/jmap/types";
@@ -159,7 +159,9 @@ export function useListAttachments(email: Email, load?: LoadListAttachments): At
     // The peek ran during render, before the list's owner had caught up with
     // a view change, so it may have read another account's entry for the
     // same id. The loader's answer is the real one; without one yet, wait.
-    if (!answered) setLoaded({ id, attachments: null });
+    if (!answered) {
+      setLoaded((prev) => ((prev?.id === id && prev.attachments === null) || (prev === null && !load.peek?.(email)) ? prev : { id, attachments: null }));
+    }
     return cancel;
     // The row's email object is replaced on every keyword change; only a
     // different message needs a different answer.
@@ -179,25 +181,28 @@ export function useListAttachments(email: Email, load?: LoadListAttachments): At
  * Whether a list row shows the paperclip. Stalwart sets `hasAttachment` for
  * inline images too (a logo in a notification mail), which the viewer never
  * lists, so once the parts are in the flag only counts if one of them is a
- * real attachment. Until then the server's flag stands.
+ * real attachment. Until then the answer an earlier visit got stands, else
+ * the server's flag.
  */
 export function useListHasAttachment(email: Email, load?: LoadListAttachments): boolean {
   const attachments = useListAttachments(email, load);
   if (!email.hasAttachment) return false;
-  return attachments === undefined || realAttachments(attachments).length > 0;
+  if (attachments === undefined) return load?.remembered?.(email) ?? true;
+  return realAttachments(attachments).length > 0;
 }
 
 /**
  * Whether a list row will draw a chip row for this email, counting the room
  * it holds while the parts load. Lets the list estimate a row's height
  * before it has measured it. Once the parts are in, they decide: a mail
- * whose only parts are inline images draws no chips.
+ * whose only parts are inline images draws no chips. Before that, the
+ * answer an earlier visit got decides.
  */
 export function listRowShowsChips(email: Email, load?: LoadListAttachments): boolean {
   if (email.attachments) return realAttachments(email.attachments).length > 0;
   if (!load || !email.hasAttachment) return false;
   const loaded = load.peek?.(email);
-  return loaded ? realAttachments(loaded).length > 0 : true;
+  return loaded ? realAttachments(loaded).length > 0 : load.remembered?.(email) ?? true;
 }
 
 interface ListAttachmentChipsProps extends Omit<AttachmentChipsProps, "attachments"> {
@@ -208,6 +213,8 @@ interface ListAttachmentChipsProps extends Omit<AttachmentChipsProps, "attachmen
 export function ListAttachmentChips({ email, load, ...chipProps }: ListAttachmentChipsProps) {
   const attachments = useListAttachments(email, load);
   if (attachments === undefined && load && email.hasAttachment) {
+    // An earlier visit found only inline parts: no chip row to hold.
+    if (load.remembered?.(email) === false) return <AttachmentChips attachments={[]} {...chipProps} />;
     // Hold a chip's height until the parts arrive, so the row does not grow
     // under the reader when they do. A leading chip holds it just as well.
     if (chipProps.leading) {

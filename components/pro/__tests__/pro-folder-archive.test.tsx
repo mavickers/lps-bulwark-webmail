@@ -5,12 +5,14 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
+import { makeClientDouble } from '@/lib/__tests__/helpers/client-double';
 import { useSettingsStore } from '@/stores/settings-store';
 import { usePolicyStore } from '@/stores/policy-store';
 import { useToastStore } from '@/stores/toast-store';
 import { clearAllHooks, emailHooks } from '@/lib/plugin-hooks';
 import { clearUndoHistory, undoHistory } from '@/lib/undo-history';
 import type { Email, Mailbox } from '@/lib/jmap/types';
+import { buttonNamed, listRows } from './folder-tab-queries';
 import type { ProFolderTabData } from '@/stores/pro-tab-store';
 
 vi.mock('@/hooks/use-media-query', () => ({
@@ -51,7 +53,7 @@ let server: Map<string, Email>;
 let removal: ReturnType<typeof deferred<void>>;
 let read: ReturnType<typeof deferred<void>>;
 function makeClient(owner = 'owner') {
-  return {
+  return makeClientDouble({
     getAccountId: () => owner, getSieveAccountId: () => null, getUsername: () => 'reader@example.invalid',
     getEmails: vi.fn(async () => ({ emails: clone([...server.values()]), total: server.size, hasMore: false })),
     getEmail: vi.fn(async (id: string) => clone(server.get(id)!)),
@@ -63,7 +65,7 @@ function makeClient(owner = 'owner') {
       await removal.promise; server.get(id)!.mailboxIds = { [destination]: true };
     }),
     restoreEmails: vi.fn(async (_points: unknown, _account?: string) => {}),
-  };
+  });
 }
 let client: ReturnType<typeof makeClient>;
 const spyOnErrors = () => vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -78,8 +80,7 @@ const sharedReaderWarning = [
 const flush = async () => { await act(async () => {}); };
 const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 function row(id = 'e1') {
-  return screen.queryAllByRole('button', { name: new RegExp(`Sender ${id}`) })
-    .find(el => el.tagName === 'DIV' && el.hasAttribute('tabindex')) ?? null;
+  return listRows(new RegExp(`Sender ${id}`))[0] ?? null;
 }
 const body = (id = 'e1') => screen.queryByText(`Body ${id}`);
 const data: ProFolderTabData = { accountId: null, mailboxId: 'inbox', title: 'Inbox' };
@@ -136,10 +137,11 @@ it('keeps refreshed row fields and the original read deadline when Archive rejec
   await show(); await open(); await advance(1000); await archive();
   const refreshed = server.get('e1')!;
   refreshed.subject = 'Refreshed subject'; refreshed.preview = 'Fresh preview'; refreshed.keywords.custom = true;
-  fireEvent.click(screen.getByRole('button', { name: 'common.refresh' })); await flush();
+  fireEvent.click(buttonNamed('common.refresh')); await flush();
   await act(async () => removal.reject(new Error('move refused')));
   stillOpen(); globalAbsent(); expect(screen.getByText('Refreshed subject')).toBeInTheDocument();
   expect(screen.getByText('Fresh preview')).toBeInTheDocument();
+  expect(useToastStore.getState().toasts.filter(t => t.type === 'error').map(t => t.title)).toEqual(['error_archiving']);
   expect(undoHistory()).toHaveLength(0); expect(archived).not.toHaveBeenCalled();
   await advance(1999); expect(client.markAsRead).not.toHaveBeenCalled(); await advance(1);
   expect(client.markAsRead).toHaveBeenCalledExactlyOnceWith('e1', true, undefined);
@@ -190,7 +192,7 @@ it('does not allow an older in-flight Refresh to reinsert a successfully archive
   await show(); await open(); await advance(1000); await archive();
   const response = { emails: clone([...server.values()]), total: 2, hasMore: false };
   const refresh = deferred<typeof response>(); client.getEmails.mockImplementationOnce(() => refresh.promise);
-  fireEvent.click(screen.getByRole('button', { name: 'common.refresh' })); await flush();
+  fireEvent.click(buttonNamed('common.refresh')); await flush();
   await act(async () => removal.resolve()); closed(); await act(async () => refresh.resolve(response)); closed();
   await advance(10_000); expect(client.markAsRead).not.toHaveBeenCalled(); globalAbsent();
 });
@@ -307,6 +309,13 @@ it('takes its Undo restore point from the full reader message rather than the fo
   const undo = useToastStore.getState().toasts.find(t => t.action)?.action;
   expect(undo).toBeDefined(); act(() => undo!.onClick()); await flush();
   expect(client.restoreEmails).toHaveBeenCalledWith([{ id: 'e1', mailboxIds: { inbox: true, label: true }, seen: true }], 'owner');
+});
+
+it('puts its Undo on the deck with the subject and the message it moved', async () => {
+  await show(); await open(); await archive(); await act(async () => removal.resolve()); closed();
+  const card = useToastStore.getState().toasts.find(t => t.action);
+  expect(card?.message).toBe('Subject e1');
+  expect(undoHistory()[0].keys).toEqual([expect.stringMatching(/^mailboxes:.*e1/)]);
 });
 
 it('releases a failed Archive attempt for a deliberate retry', async () => {

@@ -185,13 +185,13 @@ vi.mock('@/lib/plugin-hooks', () => ({
 vi.mock('@/lib/email-sanitization', () => ({
   sanitizeSignatureHtml: (v: string) => v,
   sanitizeEmailHtml: (v: string) => v,
-  parseHtmlSafely: (html: string) => new DOMParser().parseFromString(html, 'text/html'),
 }));
 
 vi.mock('@/lib/email-threading', () => ({
   computeReplyThreadingHeaders: () => ({ inReplyTo: [], references: [] }),
 }));
-vi.mock('@/lib/signature-utils', () => ({
+vi.mock('@/lib/signature-utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/signature-utils')>()),
   appendPlainTextSignature: (body: string) => body,
   getPlainTextSignature: () => '',
 }));
@@ -760,5 +760,41 @@ describe('composer reply identity picked by a plugin', () => {
     replyIdentityPlugin.ask = ask;
     render(<EmailComposer mode="compose" />);
     expect(ask).not.toHaveBeenCalled();
+  });
+});
+
+describe('replying to a personal-to-shared message in a shared mailbox (#2194)', () => {
+  beforeEach(() => setAutoSelect(true));
+
+  it('replies from the shared mailbox to the personal sender when opened in the shared mailbox', async () => {
+    render(
+      <EmailComposer
+        mode="reply"
+        replyTo={{
+          from: [{ name: 'Me', email: 'me@example.com' }],
+          to: [{ name: 'Info', email: 'info@example.com' }],
+          subject: 'Internal request',
+          sharedMailboxEmail: 'info@example.com',
+        }}
+      />,
+    );
+    await waitFor(() => expect(identitySelect().value).toBe('id-info'));
+    expect(screen.getByText('Me')).toBeTruthy();
+    expect(screen.queryByText('info@example.com', { selector: 'span' })).toBeNull();
+  });
+
+  it('preserves self-sent direction when replying from personal Sent (no sharedMailboxEmail)', async () => {
+    render(
+      <EmailComposer
+        mode="reply"
+        replyTo={{
+          from: [{ name: 'Me', email: 'me@example.com' }],
+          to: [{ name: 'Info', email: 'info@example.com' }],
+          subject: 'Internal request',
+        }}
+      />,
+    );
+    await waitFor(() => expect(identitySelect().value).toBe('id-me'));
+    expect(screen.getByText('Info')).toBeTruthy();
   });
 });

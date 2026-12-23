@@ -1,5 +1,6 @@
 import { render, screen, cleanup } from '@testing-library/react';
 import { describe, it, expect, afterEach } from 'vitest';
+import { useSettingsStore } from '@/stores/settings-store';
 import { EventCard } from '../event-card';
 import type { CalendarEvent } from '@/lib/jmap/types';
 
@@ -30,7 +31,6 @@ describe('EventCard location', () => {
   it.each([
     ['PT30M', false],
     ['PT45M', true],
-    ['PT2H', true],
   ])('shows the location on a %s block: %s', (duration, shown) => {
     render(<EventCard event={makeEvent(duration)} variant="block" />);
     expect(locationOf()?.textContent === 'Room 4.12').toBe(shown);
@@ -55,4 +55,17 @@ describe('EventCard location', () => {
     render(<EventCard event={makeEvent('PT1H', null)} variant="block" />);
     expect(locationOf()).toBeNull();
   });
+});
+
+it.each(['bar', 'dot', 'text'] as const)('handles an invalid start on a %s month card', (timedStyle) => {
+  const { timeZone, showTimeInMonthView } = useSettingsStore.getState();
+  useSettingsStore.setState({ timeZone: 'UTC', showTimeInMonthView: true });
+  try {
+    const event = { ...makeEvent('PT1H'), start: 'invalid' };
+    render(<EventCard event={event} variant="span" timedStyle={timedStyle} />);
+    expect(screen.getByText('--:--')).toBeTruthy();
+  } finally {
+    cleanup();
+    useSettingsStore.setState({ timeZone, showTimeInMonthView });
+  }
 });

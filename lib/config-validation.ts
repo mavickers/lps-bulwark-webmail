@@ -37,6 +37,8 @@ const configValidators = {
   oauthScopes: isString,
   oauthResource: isString,
   rememberMeEnabled: isBoolean,
+  bookingPagesEnabled: (v): v is boolean | undefined => v === undefined || isBoolean(v),
+  meetingPollsEnabled: (v): v is boolean | undefined => v === undefined || isBoolean(v),
   settingsSyncEnabled: isBoolean,
   stalwartFeaturesEnabled: isBoolean,
   stalwartJmapPassthroughEnabled: isBoolean,
@@ -61,7 +63,6 @@ const configValidators = {
   desktopBrowserSignIn: isBoolean,
   loginShowRememberMe: isBoolean,
   browserSessionSignIn: isBoolean,
-  loginShowVersion: isBoolean,
   demoMode: isBoolean,
   autoSsoEnabled: isBoolean,
   allowCustomJmapEndpoint: isBoolean,
@@ -80,6 +81,7 @@ const configValidators = {
   noThirdPartyTraffic: isBoolean,
   // Absent from servers before it existed.
   trustedAuthservIds: (value): value is string[] | undefined => value === undefined || (Array.isArray(value) && value.every(isString)),
+  stalwartSpamHeaders: (value): value is boolean | undefined => value === undefined || typeof value === 'boolean',
   // Lite only (lib/lite-config.ts); the server's response leaves it out.
   oauthRevokeOnSignOut: (value): value is boolean | undefined => value === undefined || typeof value === 'boolean',
   // Server build only; absent from Lite's config and from older servers.

@@ -1,39 +1,23 @@
 import { create } from 'zustand';
+import { registerAccountStore } from '@/lib/account-state-manager';
 import type { CalendarTask } from '@/lib/jmap/types';
 import type { IJMAPClient } from '@/lib/jmap/client-interface';
 import { debug } from '@/lib/debug';
+import { getEffectiveTimeZone } from '@/lib/timezone';
 import { taskHooks } from '@/lib/plugin-hooks';
 import { taskToView } from '@/lib/plugin-projection';
 import { applyPatchObject, patchedProperties } from '@/lib/jmap/patch-object';
-import { getClientByLocalAccountId } from './client-registry';
+import { buildCrossAccountIdPrefix, resolveAccountClient, splitLoginId } from '@/lib/cross-account-ids';
+import { prefixCalendarIds } from './calendar/routing';
+import type { CalendarAccountClient } from './calendar/types';
 import { findTaskOverride, nextOpenOccurrence, occurrenceRecurrenceId, overridePatch, taskSeriesId } from '@/lib/calendar-tasks';
 
-/**
- * One signed-in login whose tasks the list shows next to the others'
- * (pim-12). Same shape as the calendar store's CalendarAccountClient.
- */
-export interface TaskAccountClient {
-  localAccountId: string;
-  client: IJMAPClient;
-}
-
-// Ids of a login's tasks and calendars when the calendar shows several
-// logins: `<localAccountId>::<id>`, as the calendar store namespaces them.
-const LOGIN_DELIMITER = '::';
-
-function splitLoginId(id: string): { localAccountId: string | null; raw: string } {
-  const idx = id.indexOf(LOGIN_DELIMITER);
-  return idx >= 0
-    ? { localAccountId: id.slice(0, idx), raw: id.slice(idx + LOGIN_DELIMITER.length) }
-    : { localAccountId: null, raw: id };
-}
-
 function prefixTask(task: CalendarTask, localAccountId: string): CalendarTask {
-  const prefix = `${localAccountId}${LOGIN_DELIMITER}`;
+  const prefix = buildCrossAccountIdPrefix(localAccountId);
   return {
     ...task,
     id: `${prefix}${task.id}`,
-    calendarIds: Object.fromEntries(Object.entries(task.calendarIds ?? {}).map(([id, v]) => [`${prefix}${id}`, v])),
+    calendarIds: prefixCalendarIds(task.calendarIds ?? {}, prefix),
     localAccountId,
   };
 }
@@ -50,15 +34,22 @@ function stripCalendarIds(calendarIds: Record<string, boolean>): { localAccountI
 }
 
 /**
- * The client of the login an id names, else `client` for an id that names
- * none. Throws "Not connected" while that login has no client: task ids
- * repeat across accounts, so through another login the same id is another task.
+ * Reads the current server copy of a task, routing multi-login ids through
+ * the owning login's client and re-prefixing the result. Falls back to
+ * `fallback` when the client does not support `getCalendarTask` or the server
+ * returns null.
  */
-function clientOf(client: IJMAPClient, localAccountId: string | null): IJMAPClient {
-  if (!localAccountId) return client;
-  const owner = getClientByLocalAccountId(localAccountId);
-  if (!owner) throw new Error('Not connected');
-  return owner;
+export async function readFreshTask(
+  client: IJMAPClient,
+  masterId: string,
+  fallback: CalendarTask,
+): Promise<CalendarTask> {
+  const target = splitLoginId(masterId);
+  const targetClient = resolveAccountClient(client, target.localAccountId);
+  const fresh = await targetClient.getCalendarTask?.(target.raw);
+  return fresh
+    ? (target.localAccountId ? prefixTask(fresh, target.localAccountId) : fresh)
+    : fallback;
 }
 
 export type TaskViewFilter = 'all' | 'pending' | 'completed' | 'overdue';
@@ -99,9 +90,9 @@ interface TaskStore {
    * are then `<localAccountId>::<id>`, and each change goes through the
    * task's own login.
    */
-  accountClients: TaskAccountClient[] | null;
+  accountClients: CalendarAccountClient[] | null;
   /** `refetchWith`: loads the list again in the new form when it was loaded. */
-  setAccountClients: (accounts: TaskAccountClient[] | null, refetchWith?: IJMAPClient | null) => void;
+  setAccountClients: (accounts: CalendarAccountClient[] | null, refetchWith?: IJMAPClient | null) => void;
 }
 
 // Each fetch gets a number: only the latest one's answer is kept, so an
@@ -181,7 +172,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     if (!(await taskHooks.onBeforeTaskCreate.intercept(taskToView({ id: '', ...task } as CalendarTask)))) return null;
     const target = stripCalendarIds(task.calendarIds ?? {});
     const created = target.localAccountId
-      ? prefixTask(await clientOf(client, target.localAccountId).createCalendarTask({ ...task, calendarIds: target.calendarIds }), target.localAccountId)
+      ? prefixTask(await resolveAccountClient(client, target.localAccountId).createCalendarTask({ ...task, calendarIds: target.calendarIds }), target.localAccountId)
       : await client.createCalendarTask(task);
     debug.log('tasks', 'TaskStore/createTask result', { id: created.id, uid: created.uid, title: created.title });
     set({ tasks: [...get().tasks, created] });
@@ -191,6 +182,22 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
 
   updateTask: async (client, id, updates, base) => {
     const before = base ?? get().tasks.find(t => t.id === id);
+
+    // Assign a zone when a floating task's timed due date changes (#1974).
+    // Preserve existing zones and leave unrelated updates untouched.
+    if (
+      before &&
+      !before.timeZone &&
+      !before.start &&
+      updates.timeZone === undefined &&
+      typeof updates.due === 'string' &&
+      updates.due.includes('T') &&
+      (updates.showWithoutTime ?? before.showWithoutTime) === false &&
+      (updates.due !== before.due || before.showWithoutTime)
+    ) {
+      updates = { ...updates, timeZone: getEffectiveTimeZone() };
+    }
+
     // `updates` may name members by path (`alerts/<id>/acknowledged`);
     // plugins read the patch as whole properties.
     const patch = patchedProperties(before ?? { id }, updates);
@@ -199,18 +206,18 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     let newId: string;
     if (source.localAccountId) {
       const dest = updates.calendarIds ? stripCalendarIds(updates.calendarIds) : null;
-      const sourceClient = clientOf(client, source.localAccountId);
+      const sourceClient = resolveAccountClient(client, source.localAccountId);
       if (dest?.localAccountId && dest.localAccountId !== source.localAccountId && before) {
         // Into a list of another login: make it there, then remove it here.
         // In that order, so a failed create leaves the task where it was.
         const { id: _id, localAccountId: _l, originalId: _o, accountId: _a, isShared: _s, ...rest } = before;
         const moved = applyPatchObject(rest, { ...updates, calendarIds: dest.calendarIds }) as Partial<CalendarTask>;
-        const created = await clientOf(client, dest.localAccountId).createCalendarTask(moved);
+        const created = await resolveAccountClient(client, dest.localAccountId).createCalendarTask(moved);
         await sourceClient.deleteCalendarTask(source.raw);
         newId = prefixTask(created, dest.localAccountId).id;
       } else {
         const raw = await sourceClient.updateCalendarTask(source.raw, dest ? { ...updates, calendarIds: dest.calendarIds } : updates);
-        newId = !raw || raw === source.raw ? id : `${source.localAccountId}${LOGIN_DELIMITER}${raw}`;
+        newId = !raw || raw === source.raw ? id : `${buildCrossAccountIdPrefix(source.localAccountId)}${raw}`;
       }
     } else {
       newId = await client.updateCalendarTask(id, updates);
@@ -241,7 +248,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     const title = get().tasks.find(t => t.id === id)?.title || '';
     if (!(await taskHooks.onBeforeTaskDelete.intercept({ taskId: id, title }))) return false;
     const target = splitLoginId(id);
-    await clientOf(client, target.localAccountId).deleteCalendarTask(target.raw);
+    await resolveAccountClient(client, target.localAccountId).deleteCalendarTask(target.raw);
     set({
       tasks: get().tasks.filter(t => t.id !== id),
       selectedTaskId: get().selectedTaskId === id ? null : get().selectedTaskId,
@@ -257,16 +264,13 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     const masterId = taskSeriesId(task);
     const localMaster = get().tasks.find((t) => t.id === masterId) || task;
     const target = splitLoginId(masterId);
-    const targetClient = clientOf(client, target.localAccountId);
+    const targetClient = resolveAccountClient(client, target.localAccountId);
     // A series is read from the server first: another device may have set
     // overrides the list doesn't have yet, and writing the whole map from the
     // list's copy would wipe them.
     const isOccurrence = !!(task.recurrenceId && task.seriesId);
-    const freshMaster = isOccurrence || localMaster.recurrenceRules?.length
-      ? await targetClient.getCalendarTask?.(target.raw)
-      : null;
-    const master = freshMaster
-      ? (target.localAccountId ? prefixTask(freshMaster, target.localAccountId) : freshMaster)
+    const master = isOccurrence || localMaster.recurrenceRules?.length
+      ? await readFreshTask(client, masterId, localMaster)
       : localMaster;
     // Ticking off a series completes one occurrence, the first still open,
     // wherever it is ticked; the series keeps its dates, so the done date
@@ -338,3 +342,8 @@ export function forgetLoginTasks(localAccountId: string): void {
     };
   });
 }
+
+registerAccountStore('task', {
+  clear: () => useTaskStore.getState().clearTasks(),
+  forgetLogin: forgetLoginTasks,
+});

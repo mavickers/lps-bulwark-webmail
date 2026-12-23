@@ -2,7 +2,7 @@ import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest';
 import { CalendarInvitationBanner } from '../calendar-invitation-banner';
 import type { Email } from '@/lib/jmap/types';
-import { jmapSetError } from '@/lib/jmap/jmap-error';
+import { jmapSetError } from '@/lib/jmap/core/errors';
 
 const mocks = vi.hoisted(() => {
   const pushMock = vi.fn();
@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => {
 
   const settingsState = {
     calendarInvitationParsingEnabled: true,
+    timeZone: 'Pacific/Honolulu',
   };
 
   const calendarState = {
@@ -163,7 +164,10 @@ vi.mock('@/stores/email-store', () => ({
 }));
 
 vi.mock('@/stores/settings-store', () => ({
-  useSettingsStore: (selector: (state: typeof mocks.settingsState) => unknown) => selector(mocks.settingsState),
+  useSettingsStore: Object.assign(
+    (selector: (state: typeof mocks.settingsState) => unknown) => selector(mocks.settingsState),
+    { getState: () => mocks.settingsState },
+  ),
 }));
 
 vi.mock('@/stores/calendar-store', () => ({
@@ -532,7 +536,8 @@ describe('CalendarInvitationBanner', () => {
 
     fireEvent.click(screen.getByText('View in calendar'));
 
-    expect(mocks.calendarState.setSelectedDate).toHaveBeenCalledTimes(1);
+    // 09:00 UTC falls on the previous calendar day in Honolulu.
+    expect(mocks.calendarState.setSelectedDate).toHaveBeenCalledExactlyOnceWith(new Date(2026, 2, 19, 23));
     expect(mocks.pushMock).toHaveBeenCalledWith('/calendar');
   });
 
@@ -898,7 +903,7 @@ describe('CalendarInvitationBanner', () => {
         mocks.calendarState.rsvpEvent.mockResolvedValue(true);
 
         render(<CalendarInvitationBanner email={makeEmail({ id: 'email-10', sourceAccountId: 'team' } as Partial<Email>)} />);
-        await waitFor(() => expect(mocks.clientMock.getAccountOwners).toHaveBeenCalledWith(['team']));
+        await waitFor(() => expect(mocks.clientMock.getAccountOwners).toHaveBeenCalledWith(['team'], { throwOnError: true }));
         fireEvent.click(await screen.findByText('Accept'));
 
         await waitFor(() => {
@@ -919,7 +924,7 @@ describe('CalendarInvitationBanner', () => {
         mocks.calendarState.rsvpEvent.mockResolvedValue(true);
 
         render(<CalendarInvitationBanner email={makeEmail({ id: 'email-11', sourceAccountId: 'boss' } as Partial<Email>)} />);
-        await waitFor(() => expect(mocks.clientMock.getAccountOwners).toHaveBeenCalledWith(['boss']));
+        await waitFor(() => expect(mocks.clientMock.getAccountOwners).toHaveBeenCalledWith(['boss'], { throwOnError: true }));
         fireEvent.click(await screen.findByText('Accept'));
 
         await waitFor(() => {
@@ -1768,13 +1773,16 @@ describe('CalendarInvitationBanner', () => {
       },
     };
 
-    it('offers Forward on an invitation and starts the forward of the message', async () => {
+    // The click event went along as the first argument, where the mail page's
+    // forward reads an optional draft text.
+    it('offers Forward on an invitation and starts the forward of the message, with no arguments', async () => {
       mocks.clientMock.parseCalendarEvents.mockResolvedValue([invite]);
       const onForward = vi.fn();
-      render(<CalendarInvitationBanner email={makeEmail({ id: 'email-fwd', from: [{ email: 'boss@example.com' }] })} onForward={onForward} />);
+      render(<CalendarInvitationBanner email={makeEmail({ id: 'email-fwd2', from: [{ email: 'boss@example.com' }] })} onForward={onForward} />);
       await waitFor(() => expect(screen.getByRole('heading', { name: 'Site visit' })).toBeInTheDocument());
       fireEvent.click(screen.getByTestId('invitation-forward'));
       expect(onForward).toHaveBeenCalledTimes(1);
+      expect(onForward).toHaveBeenCalledWith();
     });
 
     it('has no Forward without a way to forward, or on a cancellation', async () => {

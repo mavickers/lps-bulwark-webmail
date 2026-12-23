@@ -112,6 +112,8 @@ beforeEach(() => {
     getAccountId: () => 'cf', getUsername: () => 'a@example.org',
     getSieveAccountId: () => null, hasDelayedSend: () => false, getSession: () => null,
     getMailboxes: vi.fn().mockResolvedValue(folders),
+    // The reader reads the body of a message selected without one: the listed row, as this server has it.
+    getEmail: vi.fn(async (id: string) => { const listed = useEmailStore.getState().emails.find((e) => e.id === id); return listed ? { ...listed, bodyValues: {} } : null; }),
   };
   useAuthStore.setState({
     isAuthenticated: true, isLoading: false, client: client as never, activeAccountId: 'login-a', identities: [],
@@ -124,7 +126,7 @@ beforeEach(() => {
   useEmailStore.setState({
     emails: [groupMessage], selectedEmail: groupMessage, selectedMailbox: '', selectedKeyword: 'red', mailboxes: folders,
     viewingAccountId: null, accountMailboxes: {}, isUnifiedView: false, unifiedRole: null,
-    isScheduledView: false, isLoadingEmail: false, isLoading: false, searchQuery: '',
+    isScheduledView: false, isLoadingEmail: false, isLoading: false, error: null, searchQuery: '',
     searchFilters: { ...DEFAULT_SEARCH_FILTERS }, searchMailboxId: '',
     selectedEmailKeys: new Set(),
     fetchMailboxes: vi.fn().mockResolvedValue(undefined), fetchEmails: vi.fn().mockResolvedValue(undefined),
@@ -299,7 +301,8 @@ describe('shared message deep link from the personal Inbox (#1491)', () => {
       // Fetched without opening: it opens with its conversation, in the reading pane.
       await waitFor(() => expect(fetchContent).toHaveBeenCalledWith(client, 'eaaaaab', 'ce', { select: false }));
       await waitFor(() => expect(useEmailStore.getState().selectedMailbox).toBe('ce:a'));
-      expect(fetchEmails).toHaveBeenCalledWith(client, 'ce:a', { background: true });
+      // Selected first, its list loading after under the list's loading state.
+      expect(fetchEmails).toHaveBeenCalledWith(client, 'ce:a');
       expect(useEmailStore.getState().selectedEmail?.subject).toBe('GRP one');
     } finally {
       mounted.unmount();

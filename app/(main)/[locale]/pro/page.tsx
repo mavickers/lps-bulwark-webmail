@@ -3,12 +3,15 @@
 import { useEffect, useMemo, useState, type ComponentType, type DragEvent } from "react";
 import { shortcutKey } from "@/lib/keyboard";
 import { useTranslations } from "next-intl";
-import { NavigationRail, type RailItemId } from "@/components/layout/navigation-rail";
+import { NavigationRail } from "@/components/layout/navigation-rail";
+import { type RailItemId } from "@/components/layout/navigation-rail/rail-items";
 import { KeyboardShortcutsModal } from "@/components/keyboard-shortcuts-modal";
 import { SidebarAppsModal } from "@/components/layout/sidebar-apps-modal";
 import { InlineAppView } from "@/components/layout/inline-app-view";
 import { useSidebarApps } from "@/hooks/use-sidebar-apps";
-import { useAuthStore, redirectToLogin } from "@/stores/auth-store";
+import { useAuthStore } from "@/stores/auth-store";
+import { redirectToLogin } from "@/stores/auth/login-redirect";
+import { useAuthGate } from "@/hooks/use-auth-gate";
 import { useEmailStore } from "@/stores/email-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { atLeast, PHONE_BELOW, useDeviceDetection } from "@/hooks/use-media-query";
@@ -23,7 +26,7 @@ import { GlobalSearchPalette } from "@/components/global-search/global-search-pa
 import { SearchTabBody } from "@/components/global-search/search-tab-body";
 import { useGlobalSearchStore } from "@/stores/global-search-store";
 import { ProTabBar } from "@/components/pro/pro-tab-bar";
-import { droppedEmailTabs, droppedFolderTab, emailTabPath, mailTabPath } from "@/components/pro/pro-tab-address";
+import { droppedEmailTabs, droppedFolderTab, emailTabPath, mailTabPath, standardPathLeavingPro } from "@/components/pro/pro-tab-address";
 import { tabLogin } from "@/components/pro/pro-tab-login";
 import { EMAIL_SOURCES_DRAG_MIME, parseEmailSourcesPayload, type EmailDragSource } from "@/lib/email-drag-payload";
 import {
@@ -37,7 +40,7 @@ import {
 } from "@/components/pro/pro-shell-drop";
 import { handOffComposeTab, useProTabStore, type ProTab, type ProTabKind, type ProPaneId, type ProSplitSide } from "@/stores/pro-tab-store";
 import { useRouter } from "@/i18n/navigation";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/cn";
 import { getPathPrefix } from "@/lib/browser-navigation";
 import { onOpenEmail, proEmailTabOpener } from "@/lib/plugin-sandbox/open-email";
 import { ProSkeleton } from "@/components/boot-skeleton/pro-skeleton";
@@ -194,9 +197,6 @@ export default function ProHome() {
   const { isMobile, isDesktop } = useDeviceDetection();
   const router = useRouter();
 
-  const [initialCheckDone, setInitialCheckDone] = useState(
-    () => useAuthStore.getState().isAuthenticated && !!useAuthStore.getState().client
-  );
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const {
     showAppsModal,
@@ -210,7 +210,6 @@ export default function ProHome() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const client = useAuthStore((s) => s.client);
   const logout = useAuthStore((s) => s.logout);
-  const checkAuth = useAuthStore((s) => s.checkAuth);
   const authLoading = useAuthStore((s) => s.isLoading);
   const quota = useEmailStore((s) => s.quota);
   const isPushConnected = useEmailStore((s) => s.isPushConnected);
@@ -232,23 +231,7 @@ export default function ProHome() {
   const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
   const [bodyDropTarget, setBodyDropTarget] = useState<BodyDropTarget>(null);
 
-  // Auth bootstrap (mirrors standard page)
-  useEffect(() => {
-    const state = useAuthStore.getState();
-    if (state.isAuthenticated && state.client) {
-      setInitialCheckDone(true);
-      return;
-    }
-    checkAuth().finally(() => {
-      setInitialCheckDone(true);
-    });
-  }, [checkAuth]);
-
-  useEffect(() => {
-    if (initialCheckDone && !isAuthenticated && !authLoading) {
-      redirectToLogin();
-    }
-  }, [initialCheckDone, isAuthenticated, authLoading]);
+  const initialCheckDone = useAuthGate(redirectToLogin);
 
   useEffect(() => {
     if (!initialCheckDone || typeof window === "undefined") return;
@@ -266,7 +249,7 @@ export default function ProHome() {
         ? `/${kind}`
         : '/';
       if (!proInterface) {
-        window.location.replace(`${getPathPrefix()}${surface}`);
+        window.location.replace(standardPathLeavingPro(kind, `${getPathPrefix()}${surface}`));
         return;
       }
       // The flags come from a store that a standard page may have left behind
@@ -320,8 +303,7 @@ export default function ProHome() {
         const login = tabLogin(data.accountId);
         if (!login) return appPath('/pro');
         const list = login === activeAccountId ? mailboxes : accountMailboxes[login] ?? [];
-        const path = appPath(buildMailPath({ mailboxId: data.mailboxId, emailId: null, threadId: null }, list));
-        return `${path}?account=${encodeURIComponent(login)}`;
+        return appPath(buildMailPath({ mailboxId: data.mailboxId, emailId: null, threadId: null, loginId: login }, list));
       }
       case 'compose':
       case 'search':

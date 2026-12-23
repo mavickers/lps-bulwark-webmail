@@ -4,14 +4,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Folder, Loader2, Paperclip, RefreshCw, Star } from "@/components/icons";
 import { TeamRowBadges } from "@/components/team-mailboxes/team-row-badges";
-import { cn, cleanPreview, formatDate } from "@/lib/utils";
+import { cn } from "@/lib/cn";
+import { flagColorOf, flagStarClass } from "@/lib/flag-colors";
+import { formatDate } from "@/lib/date-format";
+import { cleanMailListPreview } from "@/lib/mail-list-preview";
 import { emailListDate } from "@/lib/email-date";
 import { localizeMailboxName } from "@/lib/mailbox-label";
 import { EmailViewer } from "@/components/email/email-viewer";
 import { ProEmailView } from "@/components/pro/pro-email-tab-body";
 import { RetentionNotice } from "@/components/email/retention-notice";
 import { useAuthStore } from "@/stores/auth-store";
-import { bulkDeleteIsPermanent, captureListedMove, emailRestorePoint, ensureArchiveMailbox, findArchiveMailbox, findTrashMailbox, TrashMailboxNotFoundError, useEmailStore, type EmailRestoreBatch } from "@/stores/email-store";
+import { useEmailStore } from "@/stores/email-store";
+import { bulkDeleteIsPermanent, findTrashMailbox, TrashMailboxNotFoundError } from "@/stores/email/deletes";
+import { captureListedMove } from "@/stores/email/moves";
+import { emailRestorePoint } from "@/stores/email/restore-points";
+import { ensureArchiveMailbox, findArchiveMailbox } from "@/stores/email/archive";
+import { type EmailRestoreBatch } from "@/stores/email/types";
 import { getMessageListOrderFor, useSettingsStore } from "@/stores/settings-store";
 import { useProTabStore, type ProFolderTabData } from "@/stores/pro-tab-store";
 import { useTabLogin } from "@/components/pro/pro-tab-login";
@@ -20,8 +28,10 @@ import { usePaneId } from "@/hooks/use-pane-context";
 import type { Email, Mailbox } from "@/lib/jmap/types";
 import { toast } from "@/stores/toast-store";
 import { toastWithUndo, undoLabels, undoMoveAction } from "@/lib/email-action-toast";
+import { emailKeyFor } from "@/lib/thread-utils";
 import { rememberTrashOrigins } from "@/lib/trash-origin";
 import { emailHooks } from "@/lib/plugin-hooks";
+import { noteDraftsDeleted } from "@/lib/compose/deleted-drafts";
 import { scheduleAutoMarkAsRead } from "@/lib/mark-as-read-delay";
 import { isArchiveActionEnabled } from "@/lib/archive-gate";
 import { archiveInboxTarget } from "@/lib/archive-inbox";
@@ -54,7 +64,7 @@ export function ProFolderTabBody({ tabId, data }: ProFolderTabBodyProps) {
   const t = useTranslations();
   const tList = useTranslations('email_list');
   const tSidebar = useTranslations('sidebar');
-  const tRemove = useTranslations('email_list.confirm_remove');
+  const tRemove = useTranslations('remove_questions');
   const tNotifications = useTranslations('notifications');
   const tRouting = useTranslations('account_routing');
   const { confirm, dialogProps } = useConfirmDialog();
@@ -302,9 +312,14 @@ export function ProFolderTabBody({ tabId, data }: ProFolderTabBodyProps) {
   const offerUndo = useCallback((title: string, restore: EmailRestoreBatch[]) => {
     const labels = undoLabels((key, values) => t(`notifications.${key}`, values));
     const reload = () => { if (rowReads.active) void loadPage(0); };
+    // The message and subject let the Undo deck show it and keep
+    // undoing out of order apart from other messages' actions.
+    const { subject, keys } = undoMoveAction(client, restore, labels) ?? {};
     toastWithUndo(title, {
       label: labels.undo,
       hint: labels.hint,
+      subject,
+      keys,
       onClick: () => undoMoveAction(useAuthStore.getState().client ?? client, restore, labels, undefined, reload)?.onClick(),
     });
   }, [client, rowReads, loadPage, t]);
@@ -344,7 +359,7 @@ export function ProFolderTabBody({ tabId, data }: ProFolderTabBodyProps) {
       const trash = trashFolder();
       if (!trash) throw new TrashMailboxNotFoundError();
       if (trash.myRights?.mayAddItems === false) return;
-      const restore: EmailRestoreBatch[] = [{ client, accountId, points: [restorePoint(email, intent, accountId)] }];
+      const restore: EmailRestoreBatch[] = [{ client, accountId, points: [restorePoint(email, intent, accountId)], messages: { [email.id]: { key: emailKeyFor(email), subject: email.subject } } }];
       // "Move to Trash and mark as read" marks it in the same request.
       const alsoMarkRead = useSettingsStore.getState().deleteAction === 'trash-and-read'
         && !email.keywords?.$seen && !intent.email.keywords?.$seen;
@@ -364,6 +379,7 @@ export function ProFolderTabBody({ tabId, data }: ProFolderTabBodyProps) {
         setSelectedEmailId(null);
       }
       void emailHooks.onAfterEmailDelete.emit(event);
+      noteDraftsDeleted({ ids: event.emailIds });
       offerUndo(t('mail_list_extra.moved_to_trash'), restore);
     } catch (error) {
       console.error('Delete failed:', error);
@@ -399,7 +415,7 @@ export function ProFolderTabBody({ tabId, data }: ProFolderTabBodyProps) {
       if (!archive || archive.myRights?.mayAddItems === false || !isCurrent()) return;
       const mode = useSettingsStore.getState().archiveMode;
       const accountId = jmapAccountId ?? client.getAccountId();
-      const restore: EmailRestoreBatch[] = [{ client, accountId, points: [restorePoint(email, intent, accountId)] }];
+      const restore: EmailRestoreBatch[] = [{ client, accountId, points: [restorePoint(email, intent, accountId)], messages: { [email.id]: { key: emailKeyFor(email), subject: email.subject } } }];
       const move = { emailIds: [email.id], fromMailboxId: mailbox.id, toMailboxId: archive.id };
       // A just-made Archive isn't in the folder list this render saw.
       const hookMailboxes = [...folderMailboxes.filter((m) => m.id !== archive.id), archive];
@@ -439,10 +455,12 @@ export function ProFolderTabBody({ tabId, data }: ProFolderTabBodyProps) {
       offerUndo(t('mail_list_extra.archived'), restore);
     } catch (error) {
       console.error('Archive failed:', error);
+      // The row stays where it is; say why nothing happened.
+      if (isCurrent()) toast.error(tNotifications('error_archiving'));
     } finally {
       rowReads.archiving.delete(email.id);
     }
-  }, [client, clientLogin, mailbox, folderMailboxes, jmapAccountId, rowReads, loginFolders, loginHoldsClient, refreshLoginFolders, confirm, tRemove, t, isFiling, offerUndo, restorePoint]);
+  }, [client, clientLogin, mailbox, folderMailboxes, jmapAccountId, rowReads, loginFolders, loginHoldsClient, refreshLoginFolders, confirm, tRemove, tNotifications, t, isFiling, offerUndo, restorePoint]);
 
   // Only this login's folders in the message's owning JMAP account. The
   // reader's default mailbox list belongs to Mail, not necessarily this tab.
@@ -468,7 +486,7 @@ export function ProFolderTabBody({ tabId, data }: ProFolderTabBodyProps) {
       const accountId = jmapAccountId ?? client.getAccountId();
       // Use the full reader's original memberships, not the folder's list row
       // or a global namesake. Shared memberships go back as server ids.
-      const restore: EmailRestoreBatch[] = [{ client, accountId, points: [restorePoint(email, intent, accountId)] }];
+      const restore: EmailRestoreBatch[] = [{ client, accountId, points: [restorePoint(email, intent, accountId)], messages: { [email.id]: { key: emailKeyFor(email), subject: email.subject } } }];
       const move = { emailIds: [email.id], fromMailboxId: mailbox.id, toMailboxId: destination.id };
       if (!(await allowEmailMove(move, moveMailboxes)) || !isCurrent() || !canMove()) return;
       const completeListedMove = captureListedMove(email.id, { client, clientAccountId: clientLogin, accountId }, destination.id);
@@ -489,10 +507,11 @@ export function ProFolderTabBody({ tabId, data }: ProFolderTabBodyProps) {
       offerUndo(t('notifications.email_moved'), restore);
     } catch (error) {
       console.error('Move failed:', error);
+      if (isCurrent()) toast.error(tNotifications('move_failed'));
     } finally {
       rowReads.moving.delete(email.id);
     }
-  }, [client, clientLogin, mailbox, moveMailboxes, jmapAccountId, rowReads, loginFolders, loginHoldsClient, t, isFiling, offerUndo, restorePoint]);
+  }, [client, clientLogin, mailbox, moveMailboxes, jmapAccountId, rowReads, loginFolders, loginHoldsClient, tNotifications, t, isFiling, offerUndo, restorePoint]);
 
   // In Archive the filing action brings the message back to the Inbox
   // (mail-p3-4), from the keyboard and the Message menu too.
@@ -552,6 +571,7 @@ export function ProFolderTabBody({ tabId, data }: ProFolderTabBodyProps) {
               const isStarred = email.keywords?.$flagged === true;
               const counterpart = showRecipient ? (email.to?.[0] ?? email.from?.[0]) : email.from?.[0];
               const who = counterpart?.name || counterpart?.email || '';
+              const preview = cleanMailListPreview(email.preview);
               return (
                 <div
                   key={email.id}
@@ -592,12 +612,12 @@ export function ProFolderTabBody({ tabId, data }: ProFolderTabBodyProps) {
                       <Paperclip className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" aria-hidden="true" />
                     )}
                     {isStarred && (
-                      <Star className="h-3.5 w-3.5 flex-shrink-0 fill-yellow-400 text-yellow-400" aria-hidden="true" />
+                      <Star className={cn("h-3.5 w-3.5 flex-shrink-0", flagStarClass(flagColorOf(email.keywords)))} aria-hidden="true" />
                     )}
                   </div>
-                  {cleanPreview(email.preview) && (
+                  {preview && (
                     <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                      {cleanPreview(email.preview)}
+                      {preview}
                     </div>
                   )}
                 </div>

@@ -5,19 +5,27 @@ import { auditLog } from '@/lib/admin/audit';
 import { CONFIG_ENV_MAP, SENSITIVE_CONFIG_KEYS } from '@/lib/admin/types';
 import { parseJmapServers, redactJmapServersForAdmin, withStoredClientSecrets } from '@/lib/admin/jmap-servers';
 import { parseDomainBranding } from '@/lib/admin/domain-branding';
+import { boundServerProblem, loginServerProblem } from '@/lib/admin/login-server';
 import { ADMIN_ACCOUNTS_INVALID_MESSAGE, configuredServerUrls, sanitizeAdminAccounts } from '@/lib/admin/admin-accounts';
+import { ADMIN_GROUP_MAX_LENGTH, ADMIN_GROUPS_INVALID_MESSAGE, sanitizeAdminGroups } from '@/lib/admin/admin-groups';
+import { wayInProblem } from '@/lib/admin/sign-in-options';
 import { initAdminPassword, isAdminEnabled } from '@/lib/admin/password';
-import { logger } from '@/lib/logger';
 import { hasSessionSecret } from '@/lib/auth/session-secret';
 import { configReadOnlyResponse } from '@/lib/admin/config-read-only-response';
 import { checkExtensionDirectoryUrl } from '@/lib/admin/directory-url';
 import { parseNoThirdPartyEnv } from '@/lib/third-party-mode';
 import { invalidTrustedAuthservIds } from '@/lib/trusted-authserv';
+import { checkThemeFonts } from '@/lib/theme-fonts';
+import { readJsonBody } from '@/lib/api/json-body';
+import { internalServerError, invalidJsonBody } from '@/lib/api/responses';
 
 // Strings that count as "no real secret configured" - used so the dashboard
 // can warn about a placeholder session secret without us ever returning the
 // raw value to the client.
 const SENSITIVE_PLACEHOLDERS = new Set(['your-secret-key-here']);
+
+/** The settings that decide who gets into the dashboard (lib/admin/sign-in-options.ts wayInProblem). */
+const WAY_IN_KEYS = ['adminPasswordLogin', 'stalwartAdminAccess', 'allowCustomJmapEndpoint'] as const;
 
 /** A key of the settings map itself, never one it inherits (`constructor`, `__proto__`). */
 function isConfigKey(key: string): boolean {
@@ -72,8 +80,7 @@ export async function GET(request: NextRequest) {
       headers: { 'Cache-Control': 'no-store' },
     });
   } catch (error) {
-    logger.error('Admin config read error', { error: error instanceof Error ? error.message : 'Unknown error' });
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    return internalServerError('Admin config read error', error);
   }
 }
 
@@ -86,7 +93,8 @@ export async function PATCH(request: NextRequest) {
     if ('error' in result) return result.error;
 
     const ip = getClientIP(request);
-    const updates = await request.json();
+    const updates = await readJsonBody(request);
+    if (updates === undefined) return invalidJsonBody();
 
     if (!updates || typeof updates !== 'object' || Array.isArray(updates)) {
       return NextResponse.json({ error: 'Request body must be an object' }, { status: 400 });
@@ -168,6 +176,24 @@ export async function PATCH(request: NextRequest) {
       }
     }
 
+    // With the admin password turned off, mail accounts are the only way in:
+    // no change may leave them unable to open the dashboard.
+    if (WAY_IN_KEYS.some((key) => key in updates)) {
+      if ('adminPasswordLogin' in updates && typeof updates.adminPasswordLogin !== 'boolean') {
+        return NextResponse.json({ error: 'adminPasswordLogin must be true or false' }, { status: 400 });
+      }
+      const after = (key: string) => (key in updates ? updates[key] : configManager.get(key));
+      const turningOff = updates.adminPasswordLogin === false;
+      const problem = wayInProblem({
+        passwordLogin: after('adminPasswordLogin'),
+        mode: after('stalwartAdminAccess'),
+        customEndpoints: after('allowCustomJmapEndpoint'),
+        turningOff,
+        byMailAccount: turningOff && result.payload.slot !== undefined,
+      });
+      if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+    }
+
     // Normalize jmapServers: pass through the parser so invalid entries are
     // rejected (bad ids, duplicate ids, non-HTTP URLs) before they're persisted.
     let jmapServers: unknown[] | null = null;
@@ -209,6 +235,22 @@ export async function PATCH(request: NextRequest) {
       updates.adminAccounts = sanitized;
     }
 
+    // Admin groups are names as the identity provider reports them.
+    if ('adminGroups' in updates) {
+      const sanitized = sanitizeAdminGroups(updates.adminGroups);
+      if (!sanitized) {
+        return NextResponse.json({ error: ADMIN_GROUPS_INVALID_MESSAGE }, { status: 400 });
+      }
+      updates.adminGroups = sanitized;
+    }
+    if ('adminGroupsClaim' in updates) {
+      const claim = updates.adminGroupsClaim;
+      if (typeof claim !== 'string' || claim.length > ADMIN_GROUP_MAX_LENGTH) {
+        return NextResponse.json({ error: 'adminGroupsClaim must be the name of a claim' }, { status: 400 });
+      }
+      updates.adminGroupsClaim = claim.trim();
+    }
+
     // Normalize domainBranding: drop entries with an invalid/missing host or
     // duplicate hosts before persisting. Each entry's branding field strings
     // are passed through unchanged (URL/string content is the operator's
@@ -225,7 +267,26 @@ export async function PATCH(request: NextRequest) {
           error: 'One or more domainBranding entries are invalid (each needs a unique, valid host).',
         }, { status: 400 });
       }
+      const problem = loginServerProblem(incoming, parseJmapServers(
+        'jmapServers' in updates ? updates.jmapServers : configManager.get<unknown>('jmapServers', []),
+      ));
+      if (problem) return NextResponse.json({ error: problem }, { status: 400 });
       updates.domainBranding = sanitized;
+    } else if ('jmapServers' in updates) {
+      const problem = boundServerProblem(
+        configManager.get<unknown>('domainBranding', []),
+        parseJmapServers(configManager.get<unknown>('jmapServers', [])),
+        parseJmapServers(updates.jmapServers),
+      );
+      if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+    }
+
+    // Theme fonts: a font the server would leave out is an error here, so the
+    // admin sees which one and why rather than a font that never loads.
+    if ('themeFonts' in updates) {
+      const checked = checkThemeFonts(updates.themeFonts);
+      if ('error' in checked) return NextResponse.json({ error: checked.error }, { status: 400 });
+      updates.themeFonts = checked.faces;
     }
 
     // Get old values for audit
@@ -252,8 +313,7 @@ export async function PATCH(request: NextRequest) {
   } catch (error) {
     const readOnly = configReadOnlyResponse(error);
     if (readOnly) return readOnly;
-    logger.error('Admin config update error', { error: error instanceof Error ? error.message : 'Unknown error' });
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    return internalServerError('Admin config update error', error);
   }
 }
 
@@ -266,7 +326,9 @@ export async function DELETE(request: NextRequest) {
     if ('error' in result) return result.error;
 
     const ip = getClientIP(request);
-    const { key } = await request.json();
+    const json = await readJsonBody(request);
+    if (json == null) return invalidJsonBody();
+    const { key } = json;
 
     if (!key || typeof key !== 'string') {
       return NextResponse.json({ error: 'Key is required' }, { status: 400 });
@@ -281,6 +343,24 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: SESSION_SECRET_REFUSED }, { status: 400 });
     }
 
+    // The same rule as for a change: what the key falls back to must not
+    // close the last way in.
+    if ((WAY_IN_KEYS as readonly string[]).includes(key)) {
+      const mapping = CONFIG_ENV_MAP[key];
+      const env = mapping.envVar ? process.env[mapping.envVar] : undefined;
+      const fallback = env === undefined ? mapping.defaultValue : mapping.type === 'boolean' ? env === 'true' : env;
+      const after = (k: string) => (k === key ? fallback : configManager.get(k));
+      const turningOff = key === 'adminPasswordLogin' && fallback === false && configManager.get(key) !== false;
+      const problem = wayInProblem({
+        passwordLogin: after('adminPasswordLogin'),
+        mode: after('stalwartAdminAccess'),
+        customEndpoints: after('allowCustomJmapEndpoint'),
+        turningOff,
+        byMailAccount: turningOff && result.payload.slot !== undefined,
+      });
+      if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+    }
+
     const oldValue = configManager.get(key);
     await configManager.removeAdminOverride(key);
     await auditLog('config.revert', { key, oldValue }, ip);
@@ -289,7 +369,6 @@ export async function DELETE(request: NextRequest) {
   } catch (error) {
     const readOnly = configReadOnlyResponse(error);
     if (readOnly) return readOnly;
-    logger.error('Admin config revert error', { error: error instanceof Error ? error.message : 'Unknown error' });
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    return internalServerError('Admin config revert error', error);
   }
 }

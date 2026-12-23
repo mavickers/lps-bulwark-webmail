@@ -2,17 +2,19 @@
 
 import { useEffect, useState, type DragEvent, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
-import { ChevronDown, ChevronUp, CloudUpload, Copy, Download, FolderInput, Loader2, Paperclip, Eye, Pencil } from "@/components/icons";
+import { ChevronDown, ChevronUp, CloudUpload, Copy, Download, FolderInput, Loader2, Paperclip, Eye, Pencil, Save, CursorText } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuItem } from "@/components/ui/context-menu";
 import { useContextMenu } from "@/hooks/use-context-menu";
 import { isDesktopApp } from "@/lib/desktop/bridge";
 import { IconButton } from "@/components/ui/icon-button";
 import { getAttachmentDisplayName } from "@/lib/attachment-name";
-import { cn, formatFileSize } from "@/lib/utils";
+import { cn } from "@/lib/cn";
+import { formatFileSize } from "@/lib/file-size";
 import { noMediaSavingProps } from "@/lib/device-frame";
 import { ROW_ITEM_ATTR, ROW_MORE_ATTR, useFirstRowLimit } from "@/hooks/use-first-row-limit";
 import { toast } from "@/stores/toast-store";
+import type { AttachmentAction } from "@/stores/settings-state";
 import { attachmentIcon } from "./attachment-chips";
 
 export interface ReaderAttachmentItem {
@@ -89,6 +91,11 @@ interface ReaderAttachmentsProps<T extends ReaderAttachmentItem> {
    * without this component knowing about blobs or plugins.
    */
   renderItem?: (attachment: T, tile: (drag: AttachmentDragProps) => ReactNode) => ReactNode;
+  /**
+   * The buttons a tile shows (Settings > Reading > Attachments); all of them when left out.
+   * The right-click menu keeps every action.
+   */
+  actions?: readonly AttachmentAction[];
   className?: string;
 }
 
@@ -124,6 +131,7 @@ export function ReaderAttachments<T extends ReaderAttachmentItem>({
   onRename,
   pluginMenu,
   renderItem,
+  actions,
   className,
 }: ReaderAttachmentsProps<T>) {
   const t = useTranslations("email_viewer");
@@ -137,6 +145,7 @@ export function ReaderAttachments<T extends ReaderAttachmentItem>({
   const [desktopMenu, setDesktopMenu] = useState(false);
   useEffect(() => setDesktopMenu(isDesktopApp()), []);
   const menuTarget = menu.contextMenu.data;
+  const shows = (action: AttachmentAction) => !actions || actions.includes(action);
   // Opens nothing: no preview, and downloads are off.
   const locked = (attachment: T) => downloadsOff && !opensPreview(attachment);
   const openLabel = (attachment: T, name: string) =>
@@ -193,20 +202,20 @@ export function ReaderAttachments<T extends ReaderAttachmentItem>({
           {/* The less common actions wait for hover or focus, so a tile reads as one file with one download button.
               Until then they take no width, so the name gets the whole tile; they stay in the tab order and for screen readers. */}
           <div data-testid="attachment-more-actions" className={HOVER_ACTIONS}>
-            {onSaveToFiles && attachment.blobId && (
+            {onSaveToFiles && shows("saveToFiles") && attachment.blobId && (
               <IconButton label={t("save_to_files.title")} className="text-muted-foreground hover:text-foreground" onClick={() => onSaveToFiles(attachment)}>
                 <CloudUpload className="h-4 w-4" />
               </IconButton>
             )}
-            {!downloadsOff && onRename && (
+            {!downloadsOff && onRename && shows("rename") && (
               <IconButton label={tRename("rename_named", { name })} title={tRename("rename")} className="text-muted-foreground hover:text-foreground" onClick={() => onRename(attachment)}>
-                <Pencil className="h-4 w-4" />
+                <CursorText className="h-4 w-4" />
               </IconButton>
             )}
             {pluginMenu?.(attachment)}
-            {!downloadsOff && drag.onCopyAsFile && <CopyAsFileButton copy={drag.onCopyAsFile} />}
+            {!downloadsOff && drag.onCopyAsFile && shows("copyAsFile") && <CopyAsFileButton copy={drag.onCopyAsFile} />}
           </div>
-          {!downloadsOff && (
+          {!downloadsOff && shows("download") && (
             <IconButton
               label={t("download_named", { name })}
               title={t("download")}
@@ -223,6 +232,9 @@ export function ReaderAttachments<T extends ReaderAttachmentItem>({
 
   return (
     <section aria-label={t("attachments")} className={cn("@container flex flex-col gap-3", className)} data-testid="reader-attachments" {...noMediaSavingProps(downloadsOff)}>
+      {/* One file: its tile already shows its name and size, so a summary
+          line saying "1 attachment" with the same size adds nothing. */}
+      {(attachments.length > 1 || downloadsOff) && (
       <div className="flex min-h-8 items-center gap-3">
         <div className="flex min-w-0 flex-1 items-center gap-2 text-sm text-muted-foreground">
           <Paperclip className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -268,6 +280,7 @@ export function ReaderAttachments<T extends ReaderAttachmentItem>({
           </div>
         )}
       </div>
+      )}
 
       <div ref={row.ref} className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-2" data-testid="reader-attachments-row">
         {shown.map((attachment) => (
@@ -310,10 +323,10 @@ export function ReaderAttachments<T extends ReaderAttachmentItem>({
             <ContextMenuItem icon={Eye} label={tDesktop("open")} onClick={() => { menu.closeContextMenu(); onOpen(menuTarget); }} />
           )}
           {!downloadsOff && (
-            <ContextMenuItem icon={Download} label={tDesktop("save_as")} onClick={() => { menu.closeContextMenu(); onDownload(menuTarget); }} />
+            <ContextMenuItem icon={Save} label={tDesktop("save_as")} onClick={() => { menu.closeContextMenu(); onDownload(menuTarget); }} />
           )}
           {!downloadsOff && onRename && (
-            <ContextMenuItem icon={Pencil} label={tRename("rename_menu")} onClick={() => { menu.closeContextMenu(); onRename(menuTarget); }} />
+            <ContextMenuItem icon={CursorText} label={tRename("rename_menu")} onClick={() => { menu.closeContextMenu(); onRename(menuTarget); }} />
           )}
           {!downloadsOff && onEdit && canEdit?.(menuTarget) && (
             <ContextMenuItem icon={Pencil} label={tEdit("edit")} onClick={() => { menu.closeContextMenu(); onEdit(menuTarget); }} />
@@ -352,7 +365,8 @@ function CopyAsFileButton({ copy }: { copy: () => Promise<boolean> }) {
 
 function AttachmentThumb({ attachment, url, label }: { attachment: ReaderAttachmentItem; url?: string; label: string }) {
   if (url) {
-    return <img src={url} alt="" loading="lazy" className="h-10 w-10 shrink-0 rounded-md bg-muted object-cover" />;
+    // The chip is the drag source: its thumbnail never goes out as an image file.
+    return <img src={url} alt="" loading="lazy" draggable={false} className="h-10 w-10 shrink-0 rounded-md bg-muted object-cover" />;
   }
   const { icon: Icon, className } = attachmentIcon(attachment.type, attachment.name);
   return (

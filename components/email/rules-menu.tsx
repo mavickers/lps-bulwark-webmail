@@ -3,35 +3,34 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import type { Email, Mailbox } from "@/lib/jmap/types";
-import { ContextMenuItem, ContextMenuSeparator, ContextMenuSubMenu } from "@/components/ui/context-menu";
+import { standardRoleIcon } from "@/components/icons/mailbox-role-icon";
+import { ContextMenuHeader, ContextMenuItem, ContextMenuSeparator, ContextMenuSubMenu } from "@/components/ui/context-menu";
 import {
-  Archive,
   Ban,
   ChevronLeft,
   ChevronRight,
-  File,
-  Filter,
   Folder,
   FolderInput,
   FolderPlus,
-  Inbox,
   List,
   MailOpen,
   Play,
   Plus,
-  Send,
   Settings,
   Tag,
-  Trash2,
-  UserPlus,
+  User, FilterCog,
 } from "@/components/icons";
 import { useRouter } from "@/i18n/navigation";
-import { buildMailboxTree, cn, generateUUID, type MailboxNode } from "@/lib/utils";
+import { buildMailboxTree, type MailboxNode } from "@/lib/mailbox-tree";
+import { cn } from "@/lib/cn";
+import { generateUUID } from "@/lib/uuid";
 import { localizeMailboxName } from "@/lib/mailbox-label";
 import { sortFolderTree } from "@/lib/move-menu";
 import { useAuthStore } from "@/stores/auth-store";
+import { useEmailStore } from "@/stores/email-store";
 import { useFilterStore } from "@/stores/filter-store";
 import { useQuickRuleStore, type FiltersStatus } from "@/stores/quick-rule-store";
+import { captureVisibleAnchorRect } from "@/components/ui/anchored-popover";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useKeywordFormat } from "@/hooks/use-keyword-format";
 import {
@@ -55,9 +54,11 @@ import {
 import {
   getRuleAccountAddresses,
   knownListId,
+  knownSpamBypass,
   loadListIds,
   resolveMailboxRuleTarget,
   resolveQuickRuleTarget,
+  resolveUnifiedRuleTargets,
   sourceMailboxOf,
   type QuickRuleTarget,
 } from "@/lib/filters/quick-rule-target";
@@ -87,8 +88,8 @@ export function useQuickRuleText(): QuickRuleText {
 
 /**
  * Whether messages get a Rules entry, and for which account. Every message
- * of a selection has to belong to the same account; shared/group accounts
- * and accounts without Sieve get none.
+ * of a selection has to belong to the same account; accounts whose Sieve
+ * script the login can't reach get none.
  */
 export function useRulesAvailability(emails: Email[]): { availability: RulesMenuAvailability; target: QuickRuleTarget | null } {
   // The auth client is read by the resolution; a login change re-resolves.
@@ -97,7 +98,7 @@ export function useRulesAvailability(emails: Email[]): { availability: RulesMenu
     if (!client) return { availability: "hidden", target: null };
     const targets = emails.map((email) => resolveQuickRuleTarget(email));
     const availability = rulesMenuAvailability(
-      targets.map((t) => t && { key: t.key, shared: t.shared, supportsSieve: t.supportsSieve }),
+      targets.map((t) => t && { key: t.key, supportsSieve: t.supportsSieve }),
     );
     return { availability, target: availability === "available" ? targets[0] : null };
   }, [emails, client]);
@@ -132,16 +133,7 @@ function filterTree(nodes: MailboxNode[], targetIds: Set<string>): MailboxNode[]
   }, []);
 }
 
-const mailboxIcon = (role?: string) => {
-  switch (role) {
-    case "inbox": return Inbox;
-    case "sent": return Send;
-    case "drafts": return File;
-    case "trash": return Trash2;
-    case "archive": return Archive;
-    default: return Folder;
-  }
-};
+const mailboxIcon = (role?: string) => standardRoleIcon(role) ?? Folder;
 
 function truncate(value: string, max = 36): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
@@ -164,13 +156,19 @@ function useRulesModel(anchor: Email, senderEmails: Email[], target: QuickRuleTa
   const own = addresses.own;
   const senders = useMemo(() => collectSenders(senderEmails, own), [senderEmails, own]);
 
-  // Rows carry no headers, so the List-Id is asked for when the menu opens.
+  // Rows carry no headers, so List-Id and X-Spam-Status are asked for when the menu opens (#2076).
   const [listIds, setListIds] = useState(() => senderEmails.map((e) => knownListId(target, e)));
+  const [spamBypassed, setSpamBypassed] = useState(() => senderEmails.some((e) => knownSpamBypass(target, e) === true));
   useEffect(() => {
     let cancelled = false;
     setListIds(senderEmails.map((e) => knownListId(target, e)));
+    setSpamBypassed(senderEmails.some((e) => knownSpamBypass(target, e) === true));
     loadListIds(target, senderEmails)
-      .then(() => { if (!cancelled) setListIds(senderEmails.map((e) => knownListId(target, e))); })
+      .then(() => {
+        if (cancelled) return;
+        setListIds(senderEmails.map((e) => knownListId(target, e)));
+        setSpamBypassed(senderEmails.some((e) => knownSpamBypass(target, e) === true));
+      })
       .catch(() => { /* no list preset then */ });
     return () => { cancelled = true; };
   }, [target, senderEmails]);
@@ -179,7 +177,8 @@ function useRulesModel(anchor: Email, senderEmails: Email[], target: QuickRuleTa
     senders,
     domain: sharedDomain(senders),
     listId: sharedListId(listIds),
-  }), [senders, listIds]);
+    ...(spamBypassed ? { includeSpam: true } : {}),
+  }), [senders, listIds, spamBypassed]);
 
   const targetIds = useMemo(() => ruleTargetMailboxIds(target.mailboxes), [target]);
   // In the order every Move list has (lib/move-menu.ts).
@@ -197,17 +196,19 @@ function useRulesModel(anchor: Email, senderEmails: Email[], target: QuickRuleTa
   const senderTitle = senders.map((s) => s.email).join(", ");
 
   const run = (preset: QuickRulePreset) => {
-    void runPresetRule({ target, preset, subject, sourceMailboxId, text });
+    void runPresetRule({ target, preset, subject, sourceMailboxId, text, sourceEmails: senderEmails });
   };
   const moveTo = (kind: MovePresetKind, mailbox: Mailbox) => {
     run({ kind, mailbox: toRuleMailbox(target.mailboxes, mailbox) });
   };
   const moveToNewFolder = (kind: MovePresetKind) => {
+    const anchorRect = captureVisibleAnchorRect(typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null);
     useQuickRuleStore.getState().requestNewFolder({
       target,
       subject,
       sourceMailboxId,
       preset: (mailbox: RuleMailbox) => ({ kind, mailbox }),
+      anchorRect,
     });
   };
   const createRule = () => {
@@ -217,7 +218,7 @@ function useRulesModel(anchor: Email, senderEmails: Email[], target: QuickRuleTa
       mode: "prefill",
       target,
       rule: buildPrefillRule(subject, text.filters, generateUUID(), {
-        fromSpam: target.mailboxes.find((m) => m.id === sourceMailboxId)?.role === "junk",
+        fromSpam: target.mailboxes.find((m) => m.id === sourceMailboxId)?.role === "junk" || spamBypassed,
       }),
       suggestions: buildSuggestions(source, subject, own, addresses.main, text.filters),
       sourceMailboxId,
@@ -279,11 +280,13 @@ function SenderRuleMenuItems({
   target,
   senders,
   sourceMailboxId,
+  includeSpam,
   onDone,
 }: {
   target: QuickRuleTarget;
   senders: ReturnType<typeof collectSenders>;
   sourceMailboxId: string | null;
+  includeSpam?: boolean;
   onDone: () => void;
 }) {
   const t = useTranslations("context_menu");
@@ -305,13 +308,14 @@ function SenderRuleMenuItems({
         return (
           <ContextMenuItem
             key={rule.id}
-            icon={Filter}
+            icon={FilterCog}
             label={rule.name}
             disabled={!canAdd}
             hint={canAdd ? undefined : t("rules.sender_already_present")}
             testId={`rules:add-sender:${rule.id}`}
             onClick={() => {
-              void openRuleWithSenders(target, rule.id, senders, sourceMailboxId, text);
+              if (includeSpam) void openRuleWithSenders(target, rule.id, senders, sourceMailboxId, text, { includeSpam: true });
+              else void openRuleWithSenders(target, rule.id, senders, sourceMailboxId, text);
               onDone();
             }}
           />
@@ -457,7 +461,7 @@ function ContextRulesContent({
       )}
       {hasSenders && (
         <ContextMenuSubMenu
-          icon={UserPlus}
+          icon={User}
           label={t("rules.add_sender_to_rule", { sender: model.senderLabel })}
           title={model.senderTitle}
           disabled={locked}
@@ -467,6 +471,7 @@ function ContextRulesContent({
             target={target}
             senders={senders}
             sourceMailboxId={model.sourceMailboxId}
+            includeSpam={subject.includeSpam}
             onDone={onDone}
           />
         </ContextMenuSubMenu>
@@ -528,7 +533,7 @@ export function RulesContextSubMenu({
   if (availability === "hidden") return null;
   return (
     <ContextMenuSubMenu
-      icon={Filter}
+      icon={FilterCog}
       label={t("rules.title")}
       testId="ctx-rules"
       disabled={disabled || availability === "cross_account"}
@@ -614,12 +619,14 @@ function SenderRulePanelItems({
   target,
   senders,
   sourceMailboxId,
+  includeSpam,
   variant,
   onDone,
 }: {
   target: QuickRuleTarget;
   senders: ReturnType<typeof collectSenders>;
   sourceMailboxId: string | null;
+  includeSpam?: boolean;
   variant: "desktop" | "mobile";
   onDone: () => void;
 }) {
@@ -645,13 +652,14 @@ function SenderRulePanelItems({
           <PanelButton
             key={rule.id}
             variant={variant}
-            icon={Filter}
+            icon={FilterCog}
             label={rule.name}
             hint={canAdd ? undefined : t("rules.sender_already_present")}
             disabled={!canAdd}
             testId={`rules:add-sender:${rule.id}`}
             onClick={() => {
-              void openRuleWithSenders(target, rule.id, senders, sourceMailboxId, text);
+              if (includeSpam) void openRuleWithSenders(target, rule.id, senders, sourceMailboxId, text, { includeSpam: true });
+              else void openRuleWithSenders(target, rule.id, senders, sourceMailboxId, text);
               onDone();
             }}
           />
@@ -710,6 +718,7 @@ function PanelContent({
             target={target}
             senders={senders}
             sourceMailboxId={model.sourceMailboxId}
+            includeSpam={subject.includeSpam}
             variant={variant}
             onDone={onDone}
           />
@@ -858,7 +867,7 @@ function PanelContent({
       {hasSenders && (
         <PanelButton
           variant={variant}
-          icon={UserPlus}
+          icon={User}
           label={t("rules.add_sender_to_rule", { sender: model.senderLabel })}
           title={model.senderTitle}
           disabled={locked}
@@ -927,21 +936,9 @@ type FolderRules =
   | { state: "opaque" }
   | { state: "ready"; rules: FilterRule[] };
 
-function FolderRulesContent({
-  mailbox,
-  target,
-  onDone,
-}: {
-  mailbox: Mailbox;
-  target: QuickRuleTarget;
-  onDone: () => void;
-}) {
-  const t = useTranslations("context_menu");
-  const tSidebar = useTranslations("sidebar");
-  const text = useQuickRuleText();
-  const router = useRouter();
+/** The account's saved rules, read from the server. */
+function useAccountRules(target: QuickRuleTarget): FolderRules {
   const [rules, setRules] = useState<FolderRules>({ state: "loading" });
-
   // Read from the server: the filter store only holds the rules while
   // Settings has loaded them, and may hold another account's.
   useEffect(() => {
@@ -954,6 +951,23 @@ function FolderRulesContent({
       .catch(() => { if (!cancelled) setRules({ state: "error" }); });
     return () => { cancelled = true; };
   }, [target]);
+  return rules;
+}
+
+/** One account's rules, each running over the mail already in `mailbox`. */
+function FolderRuleItems({
+  mailbox,
+  target,
+  onDone,
+}: {
+  mailbox: Mailbox;
+  target: QuickRuleTarget;
+  onDone: () => void;
+}) {
+  const t = useTranslations("context_menu");
+  const tSidebar = useTranslations("sidebar");
+  const text = useQuickRuleText();
+  const rules = useAccountRules(target);
 
   const folderName = localizeMailboxName(mailbox.role, mailbox.name, (k) => tSidebar(`mailboxes.${k}`));
   const note = (key: string, testId: string) => (
@@ -961,7 +975,7 @@ function FolderRulesContent({
   );
 
   return (
-    <div className="max-w-[22rem]">
+    <>
       {rules.state === "loading" && note("rules.loading", "folder-rules:loading")}
       {rules.state === "error" && note("rules.load_failed", "folder-rules:error")}
       {rules.state === "opaque" && note("rules.opaque_hint", "rules:opaque-hint")}
@@ -984,36 +998,74 @@ function FolderRulesContent({
           />
         );
       })}
-      <ContextMenuSeparator />
-      <ContextMenuItem
-        icon={Settings}
-        label={t("rules.manage")}
-        testId="folder-rules:manage"
-        onClick={() => {
-          void openFilterSettings(target, (href) => router.push(href));
-          onDone();
-        }}
-      />
-    </div>
+    </>
+  );
+}
+
+function ManageRulesItem({ target, onDone }: { target: QuickRuleTarget; onDone: () => void }) {
+  const t = useTranslations("context_menu");
+  const router = useRouter();
+  return (
+    <ContextMenuItem
+      icon={Settings}
+      label={t("rules.manage")}
+      testId="folder-rules:manage"
+      onClick={() => {
+        void openFilterSettings(target, (href) => router.push(href));
+        onDone();
+      }}
+    />
   );
 }
 
 /**
  * The "Rules" entry of a folder's right-click menu: runs one of the account's
- * saved rules over the mail already in the folder (#1166). Hidden for shared
- * folders and accounts without Sieve.
+ * saved rules over the mail already in the folder (#1166). A shared or group
+ * account's folder runs that account's rules. Hidden for accounts without Sieve.
  */
 export function FolderRulesSubMenu({ mailbox, onClose, disabled = false }: { mailbox: Mailbox; onClose: () => void; disabled?: boolean }) {
   const t = useTranslations("context_menu");
   const client = useAuthStore((s) => s.client);
-  const target = useMemo(
-    () => (client && !mailbox.isShared ? resolveMailboxRuleTarget(mailbox) : null),
+  const resolved = useMemo(
+    () => (client ? resolveMailboxRuleTarget(mailbox) : null),
     [client, mailbox],
   );
-  if (!target || !target.supportsSieve) return null;
+  if (!resolved || !resolved.target.supportsSieve) return null;
   return (
-    <ContextMenuSubMenu icon={Filter} label={t("rules.title")} testId="mailbox-rules" disabled={disabled}>
-      <FolderRulesContent mailbox={mailbox} target={target} onDone={onClose} />
+    <ContextMenuSubMenu icon={FilterCog} label={t("rules.title")} testId="mailbox-rules" disabled={disabled}>
+      <div className="max-w-[22rem]">
+        <FolderRuleItems mailbox={resolved.mailbox} target={resolved.target} onDone={onClose} />
+        <ContextMenuSeparator />
+        <ManageRulesItem target={resolved.target} onDone={onClose} />
+      </div>
+    </ContextMenuSubMenu>
+  );
+}
+
+/**
+ * The "Rules" entry of a unified row ("All Inboxes"): each account's rules,
+ * run over that account's folder of the row. Several accounts are listed
+ * under their names.
+ */
+export function UnifiedRulesSubMenu({ role, onClose, disabled = false }: { role: string; onClose: () => void; disabled?: boolean }) {
+  const t = useTranslations("context_menu");
+  const scope = useEmailStore((s) => s.unifiedScope);
+  const targets = useMemo(() => resolveUnifiedRuleTargets(role, scope), [role, scope]);
+  if (targets.length === 0) return null;
+  const named = targets.length > 1;
+  return (
+    <ContextMenuSubMenu icon={FilterCog} label={t("rules.title")} testId="mailbox-rules" disabled={disabled}>
+      <div className="max-w-[22rem]">
+        {targets.map(({ target, mailbox, label }, i) => (
+          <div key={target.key} data-testid={`unified-rules:${i}`}>
+            {named && i > 0 && <ContextMenuSeparator />}
+            {named && <ContextMenuHeader>{label}</ContextMenuHeader>}
+            <FolderRuleItems mailbox={mailbox} target={target} onDone={onClose} />
+          </div>
+        ))}
+        <ContextMenuSeparator />
+        <ManageRulesItem target={targets[0].target} onDone={onClose} />
+      </div>
     </ContextMenuSubMenu>
   );
 }

@@ -79,6 +79,8 @@ beforeEach(() => {
     getAccountId: () => 'acc', getUsername: () => 'a@example.org',
     getSieveAccountId: () => null, hasDelayedSend: () => false, getSession: () => null,
     getMailboxes: vi.fn().mockResolvedValue(folders),
+    // The reader reads the body of a message selected without one: the listed row, as this server has it.
+    getEmail: vi.fn(async (id: string) => { const listed = useEmailStore.getState().emails.find((e) => e.id === id); return listed ? { ...listed, bodyValues: {} } : null; }),
     moveToTrash: vi.fn().mockResolvedValue(undefined),
     moveEmail: vi.fn().mockResolvedValue(undefined),
     deleteEmail: vi.fn().mockResolvedValue(undefined),
@@ -101,6 +103,7 @@ beforeEach(() => {
   } as never);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -110,11 +113,12 @@ const other = { ...unread, id: 'm2', threadId: 't2', subject: 'Other' } as unkno
 describe('the reading pane around an unchanged message', () => {
   it('does not draw again for list updates or a search', async () => {
     useSettingsStore.setState({ deleteAction: 'trash' } as never);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     render(<MailApp />);
     await screen.findByText('stub delete Hello', {}, { timeout: 5000 });
     act(() => { useEmailStore.setState({ emails: [unread, other] }); });
     // Let the mount settle (late effects, the folder list).
-    await new Promise((r) => setTimeout(r, 300));
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
     const before = viewerRenders.count;
 
     act(() => { useEmailStore.setState({ emails: [unread, { ...other }] }); });

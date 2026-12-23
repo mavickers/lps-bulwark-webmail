@@ -64,12 +64,36 @@ describe('admin page URLs', () => {
     for (const id of pageIds) expect(navIds).toContain(id);
   });
 
+  it('lists every section of the organisation pages, so the admin search finds it', () => {
+    const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8');
+    for (const page of ADMIN_PAGES.filter((p) => p.id.startsWith('org-'))) {
+      const source = read(`app/(main)/admin/_pages/${page.id}.tsx`);
+      const sections = [...source.matchAll(/from '@\/components\/admin\/org\/sections\/([^']+)'/g)]
+        .map((m) => read(`components/admin/org/sections/${m[1]}.tsx`));
+      const pageIds = [source, ...sections].flatMap((s) => [...s.matchAll(/<SettingsSection\s+id="([^"]+)"/g)].map((m) => m[1]));
+      expect(pageIds.length, page.id).toBeGreaterThan(0);
+      const navIds = page.sections.map((s) => s.id);
+      for (const id of pageIds) expect(navIds, page.id).toContain(id);
+    }
+  });
+
   it('registers every page once, with the detail flag only where a detail page exists', () => {
     expect(ADMIN_PAGES.map((p) => p.id)).toEqual([...ADMIN_PAGE_IDS]);
     expect(ADMIN_PAGES.filter((p) => p.hasDetail).map((p) => p.id)).toEqual(['plugins', 'themes', 'marketplace']);
     for (const page of ADMIN_PAGES) {
       const ids = page.sections.map((s) => s.id);
       expect(new Set(ids).size).toBe(ids.length);
+    }
+  });
+
+  it('has a name in the catalog for every page and section, which the sidebar and the page heading read', () => {
+    const nav = JSON.parse(readFileSync(join(process.cwd(), 'locales/en/common.json'), 'utf8')).admin.nav;
+    for (const page of ADMIN_PAGES) {
+      expect(nav.labels[page.id], page.id).toEqual(expect.any(String));
+      expect(nav.descriptions[page.id], page.id).toEqual(expect.any(String));
+      for (const section of page.sections) {
+        expect(nav.sections[page.id]?.[section.id], `${page.id}.${section.id}`).toEqual(expect.any(String));
+      }
     }
   });
 });

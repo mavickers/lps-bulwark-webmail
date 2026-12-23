@@ -1,16 +1,21 @@
 import { toast } from "@/stores/toast-store";
-import { useEmailStore, resolveEmailActionContext, resolveSelectedEmails, type EmailRestoreBatch, type CrossAccountMoveReceipt } from "@/stores/email-store";
+import { useEmailStore } from "@/stores/email-store";
+import { resolveEmailActionContext } from "@/stores/email/routing";
+import { resolveSelectedEmails } from "@/stores/email/source-batches";
+import { type EmailRestoreBatch, type CrossAccountMoveReceipt } from "@/stores/email/types";
 import type { ToastAction } from "@/components/ui/toast";
 import type { IJMAPClient } from "@/lib/jmap/client-interface";
 import type { Email } from "@/lib/jmap/types";
-import { linkUndoToast, recordUndo, runUndo } from "@/lib/undo-history";
+import { recordUndo } from "@/lib/undo-history";
+import { confirmUndone, showUndoCard, UNDO_TOAST_DURATION, UNDO_TOAST_GROUP } from "@/lib/undo-deck";
 import { formatShortcutCombo } from "@/lib/shortcut-keys";
 import { emailKeyFor, KEYWORD_PREFIX, KEYWORD_PREFIX_LEGACY } from "@/lib/thread-utils";
+import { STAR_KEYWORDS } from "@/lib/flag-colors";
 import { announce } from "@/lib/announce";
+import { stripSubjectPrefixes } from "@/lib/subject-prefix";
 import { currentStoreEpoch } from "@/lib/store-epoch";
 
-/** How long a toast with Undo stays, so there is time to reach the button. */
-export const UNDO_TOAST_DURATION = 8000;
+export { UNDO_TOAST_DURATION, UNDO_TOAST_GROUP };
 
 /** The words the Undo action needs, from the `notifications` namespace. */
 export interface UndoLabels {
@@ -26,6 +31,17 @@ export interface UndoLabels {
 /** An Undo for a toast, with the words a screen reader hears about it. */
 export interface UndoToastAction extends ToastAction {
   hint?: string;
+  subject?: string;
+  keys?: string[];
+}
+
+function subjectOf(batches: EmailRestoreBatch[]): string | undefined {
+  const subjects = new Set<string>();
+  for (const batch of batches) for (const point of batch.points) {
+    const subject = stripSubjectPrefixes(batch.messages?.[point.id]?.subject).trim();
+    if (subject) subjects.add(subject);
+  }
+  return subjects.size === 1 ? subjects.values().next().value : undefined;
 }
 
 /** The undo shortcut as this platform writes it (Ctrl+Z, ⌘Z). */
@@ -93,6 +109,7 @@ export function undoKeywordAction(
   return {
     label: labels.undo,
     hint: labels.hint,
+    keys: points.flatMap((p) => Object.keys(p.changes).map((name) => `${name}:${p.key}`)),
     onClick: () => {
       void (async () => {
         const { patchEmailKeywords } = useEmailStore.getState();
@@ -104,7 +121,7 @@ export function undoKeywordAction(
           console.error("Failed to undo:", failed.reason);
           toast.error(labels.failed);
         } else {
-          toast.success(labels.undone ?? labels.done);
+          confirmUndone(labels.undone ?? labels.done);
         }
       })();
     },
@@ -118,7 +135,13 @@ export function undoKeywordAction(
  */
 export function recordQuietUndo(title: string, undo: UndoToastAction | undefined): void {
   announce(title);
-  if (undo) recordUndo(title, undo.onClick);
+  if (undo) recordUndo(title, undo.onClick, undo.keys);
+}
+
+/** The ticked messages, or those of them `keys` names. */
+function selectedFor(keys: Set<string> | undefined): Email[] {
+  const state = useEmailStore.getState();
+  return resolveSelectedEmails(keys ? { ...state, selectedEmailKeys: keys } : state);
 }
 
 /**
@@ -129,10 +152,11 @@ export async function markSelectionReadWithUndo(
   client: IJMAPClient,
   read: boolean,
   words: { success: string; error: string; labels: UndoLabels },
+  keys?: Set<string>,
 ): Promise<void> {
   const epoch = currentStoreEpoch();
-  const points = keywordRestorePoints(resolveSelectedEmails(useEmailStore.getState()), ["$seen"], { $seen: read });
-  await runBatchEmailAction(() => useEmailStore.getState().batchMarkAsRead(client, read), {
+  const points = keywordRestorePoints(selectedFor(keys), ["$seen"], { $seen: read });
+  await runBatchEmailAction(() => (keys ? useEmailStore.getState().batchMarkAsRead(client, read, undefined, keys) : useEmailStore.getState().batchMarkAsRead(client, read)), {
     success: words.success,
     error: words.error,
     undo: undoKeywordAction(client, points, words.labels),
@@ -153,11 +177,12 @@ export async function setSelectionTagWithUndo(
   tagId: string,
   add: boolean,
   words: { describe: (count: number) => string; labels: UndoLabels },
+  keys?: Set<string>,
 ): Promise<boolean> {
   const names = tagKeywords(tagId);
-  const points = keywordRestorePoints(resolveSelectedEmails(useEmailStore.getState()), names)
+  const points = keywordRestorePoints(selectedFor(keys), names)
     .filter((p) => names.some((name) => p.changes[name]) !== add);
-  const done = await useEmailStore.getState().batchSetTag(client, tagId, add);
+  const done = await (keys ? useEmailStore.getState().batchSetTag(client, tagId, add, undefined, keys) : useEmailStore.getState().batchSetTag(client, tagId, add));
   if (done && points.length > 0) {
     recordQuietUndo(words.describe(points.length), undoKeywordAction(client, points, words.labels));
   }
@@ -215,9 +240,10 @@ export async function setSelectionStarredWithUndo(
   client: IJMAPClient,
   starred: boolean,
   words: { success: string; error: string; labels: UndoLabels },
+  keys?: Set<string>,
 ): Promise<void> {
-  const points = keywordRestorePoints(resolveSelectedEmails(useEmailStore.getState()), ["$flagged"], { $flagged: starred });
-  await runBatchEmailAction(() => useEmailStore.getState().batchSetStarred(client, starred), {
+  const points = keywordRestorePoints(selectedFor(keys), [...STAR_KEYWORDS], { $flagged: starred });
+  await runBatchEmailAction(() => (keys ? useEmailStore.getState().batchSetStarred(client, starred, keys) : useEmailStore.getState().batchSetStarred(client, starred)), {
     success: words.success,
     error: words.error,
     undo: undoKeywordAction(client, points, words.labels),
@@ -244,11 +270,13 @@ export function undoMoveAction(
   return {
     label: labels.undo,
     hint: labels.hint,
+    subject: subjectOf(batches),
+    keys: batches.flatMap((b) => b.points.map((p) => `mailboxes:${b.messages?.[p.id]?.key ?? p.id}`)),
     onClick: () => {
       void (async () => {
         try {
           await useEmailStore.getState().undoMove(client, batches, receipts ?? []);
-          toast.success(labels.done);
+          confirmUndone(labels.done);
           onUndone?.();
         } catch (error) {
           console.error("Failed to undo:", error);
@@ -269,15 +297,7 @@ export function toastWithUndo(title: string, undo: UndoToastAction | undefined, 
     toast.success(title, message);
     return;
   }
-  const entry = recordUndo(title, undo.onClick);
-  const toastId = toast.success(title, {
-    message,
-    // The toast closes itself after its action ran.
-    action: { label: undo.label, onClick: () => { runUndo(entry.id); } },
-    duration: UNDO_TOAST_DURATION,
-    srHint: undo.hint,
-  });
-  linkUndoToast(entry.id, toastId);
+  showUndoCard(title, undo, message ?? undo.subject);
 }
 
 /**
@@ -292,7 +312,7 @@ export function toastWithUndo(title: string, undo: UndoToastAction | undefined, 
  */
 export async function runBatchEmailAction(
   run: () => Promise<boolean | void>,
-  messages: { success?: string; error: string; describeError?: (error: unknown) => string | undefined; undo?: ToastAction; isCurrent?: () => boolean },
+  messages: { success?: string; successMessage?: string; error: string; describeError?: (error: unknown) => string | undefined; undo?: ToastAction; isCurrent?: () => boolean },
 ): Promise<void> {
   // An error left over from an earlier action is not this action's outcome.
   useEmailStore.setState({ error: null });
@@ -312,6 +332,6 @@ export async function runBatchEmailAction(
   if (storeError) {
     toast.error(messages.error, storeError);
   } else if (ran !== false && messages.success) {
-    toastWithUndo(messages.success, messages.undo);
+    toastWithUndo(messages.success, messages.undo, messages.successMessage);
   }
 }

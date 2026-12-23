@@ -117,8 +117,8 @@ function pinnedWiderThan(body: HTMLElement): boolean {
  */
 function fixedTableWidth(table: HTMLTableElement): string | null {
   const inline = table.style.width.trim();
-  if (inline) return /^\d*\.?\d+[a-z]+$/i.test(inline) ? inline : null;
-  const attr = /^\s*(\d*\.?\d+)(?:px)?\s*$/i.exec(table.getAttribute('width') ?? '');
+  if (inline) return /^(?:\d+|\d*\.\d+)[a-z]+$/i.test(inline) ? inline : null;
+  const attr = /^\s*(\d+|\d*\.\d+)(?:px)?\s*$/i.exec(table.getAttribute('width') ?? '');
   return attr ? `${attr[1]}px` : null;
 }
 
@@ -214,7 +214,7 @@ export function fitEmailBodyWidth(doc: Document, options: FitOptions = {}): numb
 
   // Anchor the shrink at the inline start so the content stays flush with the
   // edge the reader's eye starts from.
-  const rtl = doc.defaultView?.getComputedStyle(body).direction === 'rtl';
+  const rtl = doc.defaultView?.getComputedStyle(body)?.direction === 'rtl';
   body.style.transformOrigin = rtl ? 'top right' : 'top left';
   body.style.transform = `scale(${scale})`;
   return scale;

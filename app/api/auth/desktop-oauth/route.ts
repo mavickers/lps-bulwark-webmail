@@ -8,11 +8,13 @@ import { discoveryBase, signInIssuerRule } from '@/lib/oauth/sign-in-servers';
 import { loggableError } from '@/lib/oauth/answer-summary';
 import { resolveCustomUpstream } from '@/lib/oauth/custom-upstream';
 import { rejectCrossOriginRequest } from '@/lib/security/same-origin';
+import { readJsonBody } from '@/lib/api/json-body';
+import { invalidJsonBody } from '@/lib/api/responses';
 
-/** The client id on a server that won't register one: 0.16 accepts any id. */
+/** The client id on a server that won't register one. */
 const FALLBACK_CLIENT_ID = 'bulwark-desktop';
 const REGISTERED_REDIRECT = 'http://127.0.0.1/bulwark-desktop/callback';
-/** Only tried when the server says no to loopback. Neither Stalwart line takes this one. */
+/** Only tried when the server says no to loopback. Stalwart doesn't take this one. */
 const SCHEME_REDIRECT = 'bulwark://sign-in/callback';
 const REGISTER_TIMEOUT_MS = 5000;
 
@@ -80,7 +82,9 @@ export async function POST(request: NextRequest) {
   const crossOrigin = rejectCrossOriginRequest(request);
   if (crossOrigin) return crossOrigin;
   try {
-    const { serverUrl, redirectUri } = await request.json();
+    const json = await readJsonBody(request);
+    if (json == null) return invalidJsonBody();
+    const { serverUrl, redirectUri } = json;
     if (!isLoopbackRedirect(redirectUri)) {
       return NextResponse.json({ error: 'invalid_redirect' }, { status: 400 });
     }
@@ -98,7 +102,7 @@ export async function POST(request: NextRequest) {
     if (!metadata) return NextResponse.json({ error: 'no_oauth' }, { status: 404 });
 
     const scope = withProviderDataScopes(DEFAULT_OAUTH_SCOPES, metadata.scopes_supported);
-    // RFC 8414 says where. Without it, Stalwart's path: 0.16's documents don't always name it.
+    // RFC 8414 says where. Without it, Stalwart's path.
     const validate = getDiscoveryValidator(upstream.serverUrl);
     const named = metadata.registration_endpoint;
     const endpoint = named && (!validate || (await validate(named))) ? named : `${upstream.serverUrl}/auth/register`;

@@ -1,6 +1,7 @@
 /** api.lps in the sandbox runtime: fails if a vendor merge drops our line from runtime.tsx. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { markTestHostMessage } from '@/lib/__tests__/helpers/host-message';
 import path from 'node:path';
 import React from 'react';
 import { cleanup, render, waitFor } from '@testing-library/react';
@@ -14,7 +15,7 @@ const HOST_ORIGIN = window.location.origin;
 function post(source: unknown, data: unknown): void {
   const ev = new MessageEvent('message', { data, origin: HOST_ORIGIN });
   Object.defineProperty(ev, 'source', { value: source });
-  window.dispatchEvent(ev);
+  window.dispatchEvent(markTestHostMessage(ev));
 }
 
 describe('api.lps in the sandbox', () => {
@@ -88,7 +89,7 @@ describe('the Mail page registers its refresh', () => {
 
   // The reader's markers that `n`/`p` find their stops by: a vendor rename makes the keys pass a message by, and nothing else reports it.
   it('the reader still has the markers of the stops', () => {
-    const source = readFileSync(path.resolve(__dirname, '../../components/email/email-viewer.tsx'), 'utf8');
+    const source = ['email-viewer.tsx', 'mv-conversation.tsx', 'reader-sender-header.tsx'].map((file) => readFileSync(path.resolve(__dirname, '../../components/email', file), 'utf8')).join('\n');
 
     for (const marker of ['data-reader-scroll=""', 'data-mv-conversation-card=""', 'data-mv-conversation-header=""', 'data-mv-conversation-more=""', 'data-mv-conversation-expanded=""', 'data-mv-open-folded=""', 'data-mv-open-header={', 'data-mv-conversation-before=""', 'data-mv-conversation-after=""']) {
       expect(source).toContain(marker);
@@ -97,7 +98,7 @@ describe('the Mail page registers its refresh', () => {
 
   // What `t` finds the tag button by: the toolbar item with the priority 6. A vendor renumbering makes the key do nothing or open another menu.
   it('the tag button is still the toolbar item with the priority 6', () => {
-    const source = readFileSync(path.resolve(__dirname, '../../components/email/email-viewer.tsx'), 'utf8');
+    const source = readFileSync(path.resolve(__dirname, '../../components/email/reader-toolbar.tsx'), 'utf8');
     const item = source.indexOf('<div data-overflow-item data-overflow-priority="6"');
     // Up to the menu the button opens: the item's own markup, with the one button in it.
     const next = source.indexOf('<ContextMenu ref={tagMenu.menuRef}', item);
@@ -137,6 +138,7 @@ describe('the Mail page registers its refresh', () => {
   it('the host passes the calling plugin to our dispatcher', () => {
     const source = readFileSync(path.resolve(__dirname, '../../lib/plugin-sandbox/host-api.ts'), 'utf8');
 
-    expect(source).toContain('if (method in LPS_PERMS) return dispatchLps(plugin, method, args);');
+    expect(source).toContain("import { LPS_METHODS } from '@/lps/plugin-api';");
+    expect(source).toMatch(/API_AREAS: readonly ApiMethods\[\] = \[[^\]]*\n {2}LPS_METHODS,\n\];/);
   });
 });

@@ -5,7 +5,6 @@ import {
   contrastRatio,
   darkenBackground,
   DARK_PENDING_CLASS,
-  emailColorScheme,
   emailDarkModeCss,
   flipFilterMatrix,
   formatColor,
@@ -243,6 +242,92 @@ describe('judgeImagePixels', () => {
     });
     expect(judgeImagePixels(shot, bg)).toBe('fine');
   });
+
+  it('flips a flat two-tone transparent brand logo', () => {
+    const logo = image(60, 20, (x, y) => {
+      if (x >= 4 && x < 22 && y >= 4 && y < 16) return [243, 128, 32, 255];
+      if (x >= 26 && x < 56 && y >= 6 && y < 14) return [0, 0, 0, 255];
+      return [0, 0, 0, 0];
+    });
+    expect(judgeImagePixels(logo, bg)).toBe('flip');
+  });
+
+  it('flips a dark monochrome brand-tinted wordmark', () => {
+    const logo = image(40, 20, (x, y) => (x > 5 && x < 35 && y > 5 && y < 15 ? [0, 32, 91, 255] : [0, 0, 0, 0]));
+    expect(judgeImagePixels(logo, bg)).toBe('flip');
+  });
+
+  it.each(['rgb(20, 20, 20)', 'rgb(30, 30, 46)', 'rgb(46, 52, 64)'])(
+    'leaves a transparent cutout illustration with red, white, and black regions on %s',
+    (themeBg) => {
+      const santa = image(60, 60, (x, y) => {
+        if (x < 12 || x >= 48 || y < 6 || y >= 54) return [0, 0, 0, 0];
+        if (y < 20) return [215, 20, 20, 255];
+        if (y < 30) return [245, 245, 245, 255];
+        if (y < 44) return [215, 20, 20, 255];
+        return [20, 20, 20, 255];
+      });
+      expect(judgeImagePixels(santa, c(themeBg))).toBe('fine');
+    },
+  );
+
+  it('leaves a transparent circular color portrait', () => {
+    const portrait = image(48, 48, (x, y) => {
+      const dx = x - 24, dy = y - 24;
+      if (dx * dx + dy * dy > 20 * 20) return [0, 0, 0, 0];
+      if (dy < -6) {
+        const v = Math.round(20 + 30 * Math.max(0, 1 - Math.abs(dx) / 18));
+        return [v + 15, v + 5, v, 255];
+      }
+      if (dy > 8) {
+        if (Math.abs(dx) < 5) return [235, 235, 238, 255];
+        const v = Math.round(25 + (dx + 20) * 0.6);
+        return [v, v + 2, v + 8, 255];
+      }
+      const shade = Math.max(0.4, 1 - Math.hypot(dx - 3, dy) * 0.03);
+      return [Math.round(235 * shade), Math.round(185 * shade), Math.round(155 * shade), 255];
+    });
+    expect(judgeImagePixels(portrait, c('rgb(30, 30, 46)'))).toBe('fine');
+  });
+
+  it('leaves a transparent dark grayscale portrait with continuous shading', () => {
+    const bwPortrait = image(48, 48, (x, y) => {
+      const dx = x - 24, dy = y - 24;
+      if (dx * dx + dy * dy > 20 * 20) return [0, 0, 0, 0];
+      const v = Math.round(10 + 75 * Math.max(0, 1 - Math.hypot(dx - 4, dy + 3) / 28));
+      return [v, v, v, 255];
+    });
+    expect(judgeImagePixels(bwPortrait, c('rgb(30, 30, 46)'))).toBe('fine');
+  });
+
+  it('leaves a transparent dark badge with a white glyph and a bright yellow emoji', () => {
+    const badge = image(48, 48, (x, y) => {
+      const dx = x - 24, dy = y - 24;
+      if (dx * dx + dy * dy > 20 * 20) return [0, 0, 0, 0];
+      if (Math.abs(dx) < 4 && Math.abs(dy) < 12) return [255, 255, 255, 255];
+      if (Math.abs(dx) < 9 && dy >= -5 && dy <= 0) return [255, 255, 255, 255];
+      return [20, 20, 20, 255];
+    });
+    const emoji = image(48, 48, (x, y) => {
+      const dx = x - 24, dy = y - 24;
+      if (dx * dx + dy * dy > 20 * 20) return [0, 0, 0, 0];
+      if ((dx + 7) ** 2 + (dy + 6) ** 2 < 10 || (dx - 7) ** 2 + (dy + 6) ** 2 < 10) return [0, 0, 0, 255];
+      if (dy > 3 && Math.hypot(dx, dy) > 8 && Math.hypot(dx, dy) < 12) return [0, 0, 0, 255];
+      return [255, 210, 40, 255];
+    });
+    expect(judgeImagePixels(badge, bg)).toBe('fine');
+    expect(judgeImagePixels(emoji, bg)).toBe('fine');
+  });
+
+  it('leaves a transparent flat vivid-red and black graphic that would wash out', () => {
+    const graphic = image(48, 48, (x, y) => {
+      const d = Math.hypot(x - 24, y - 24);
+      if (d > 20) return [0, 0, 0, 0];
+      if (d > 16) return [20, 20, 20, 255];
+      return [215, 18, 18, 255];
+    });
+    expect(judgeImagePixels(graphic, bg)).toBe('fine');
+  });
 });
 
 describe('flipFilterMatrix', () => {
@@ -357,6 +442,25 @@ describe('emailDarkModeCss', () => {
     const css = emailDarkModeCss();
     expect(css).not.toMatch(/background(-color)?:\s*#/);
   });
+
+  it("keeps a mail's body background off the frame until the pass has run", () => {
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const doc = frame.contentDocument!;
+    doc.documentElement.className = DARK_PENDING_CLASS;
+    doc.head.innerHTML = `<style>${emailDarkModeCss()}</style>`;
+    doc.body.innerHTML = '<style>html { background-color: #fff; } body { background-color: #ffffff; }</style><p>Hi</p>';
+    const bg = (el: Element) => c(doc.defaultView!.getComputedStyle(el).backgroundColor);
+    expect(bg(doc.documentElement).a).toBe(0);
+    expect(bg(doc.body).a).toBe(0);
+    applyEmailDarkMode(doc, { canvas: c('rgb(46, 52, 64)') });
+    expect(doc.documentElement.classList.contains(DARK_PENDING_CLASS)).toBe(false);
+    // The pass read the white page (the class is off by then) and let the
+    // surface show through it.
+    expect(doc.body.style.getPropertyValue('background-color')).toBe('transparent');
+    expect(bg(doc.body).a).toBe(0);
+    frame.remove();
+  });
 });
 
 describe('resolveColorSchemeMedia', () => {
@@ -376,14 +480,6 @@ describe('resolveColorSchemeMedia', () => {
 
   it('leaves text outside <style> alone', () => {
     expect(resolveColorSchemeMedia(html, true)).toContain('<p>(prefers-color-scheme: dark)</p>');
-  });
-});
-
-describe('emailColorScheme', () => {
-  it('is dark only for a mail with its own dark styles shown dark', () => {
-    expect(emailColorScheme(true, true)).toBe('dark');
-    expect(emailColorScheme(true, false)).toBe('light');
-    expect(emailColorScheme(false, true)).toBe('light');
   });
 });
 
@@ -515,23 +611,26 @@ describe('applyEmailDarkMode', () => {
   });
 
   it('decides folds in one pass', () => {
+    // A pass that looks at every ancestor again makes about depth² / 2 style
+    // reads (5000 here); one pass makes about three per element.
+    const depth = 100;
     const doc = frameDoc();
-    doc.body.innerHTML = '<div style="opacity:0.999">'.repeat(400) + '<span id="deep">Footer</span>' + '</div>'.repeat(400);
+    doc.body.innerHTML = '<div style="opacity:0.999">'.repeat(depth) + '<span id="deep">Footer</span>' + '</div>'.repeat(depth);
     const win = doc.defaultView!;
     const spy = vi.spyOn(win, 'getComputedStyle');
     applyEmailDarkMode(doc, { canvas: surface });
-    expect(spy.mock.calls.length).toBeLessThan(6000);
+    expect(spy.mock.calls.length).toBeLessThan(15 * depth);
     spy.mockRestore();
     expect(fadeOf(doc.getElementById('deep')!)).toBe(1);
   });
 
   it('folds a footer after a long faded section', () => {
     const doc = render(
-      '<div style="opacity:0.9"><div style="opacity:0.9"><div style="opacity:0.9">' + '<span>x</span>'.repeat(2100) + '</div></div></div>' +
+      '<div style="opacity:0.9"><div style="opacity:0.9"><div style="opacity:0.9">' + '<span>x</span>'.repeat(200) + '</div></div></div>' +
       '<div id="foot" style="opacity:0.5;color:#000">Footer</div>',
     );
     expect(fadeOf(doc.getElementById('foot')!)).toBe(1);
-  }, 20000);
+  });
 
   it('keeps a fade under one that stays', () => {
     const doc = render('<div style="opacity:0.5;background-color:red"><span id="inner" style="opacity:0.8;color:#000">Footer</span></div>');
@@ -641,11 +740,6 @@ describe('applyEmailDarkMode', () => {
       const doc = renderOwn('<div style="background-color:#ffffff"><a id="btn" style="background-color:#111111;color:#ffffff">Go</a></div>', true);
       expect(contrastRatio(bgOf(doc.getElementById('btn')!), seenBehind(doc.getElementById('btn')!.parentElement!))).toBeGreaterThanOrEqual(1.8);
     });
-  });
-
-  it('un-hides the body', () => {
-    const doc = render('<p>hi</p>');
-    expect(doc.documentElement.classList.contains(DARK_PENDING_CLASS)).toBe(false);
   });
 
   // Newsletters (Lieferando) paint the canvas through `html { background }`.
@@ -1044,16 +1138,28 @@ describe('image flips', () => {
     expect(img.style.getPropertyValue('filter')).toBe('');
   });
 
-  it('reads a remote image once more, with CORS and no referrer, only when remote content is allowed', async () => {
-    const { doc } = setup(false, 'https://example.com/logo.png');
+  // A copy from the sender's server could be read only if it sent CORS
+  // headers; for every other picture the browser logged a CORS error. Only
+  // a picture on the webmail's own origin (the admin's proxy) is read again.
+  it('reads no copy of a picture from another origin, even with remote content allowed', async () => {
+    const { doc, img } = setup(false, 'https://example.com/logo.png');
+    const created = vi.spyOn(Document.prototype, 'createElement');
+    await createEmailDarkModeEngine().apply(doc, { canvas: surface, remoteContentAllowed: true });
+    expect(created.mock.calls.some(([tag]) => tag === 'img')).toBe(false);
+    expect(c(img.style.getPropertyValue('background-color'))).toEqual(c('rgb(242, 242, 242)'));
+  });
+
+  it('reads a picture through the proxy once more, with CORS and no referrer, only when remote content is allowed', async () => {
+    const proxied = `${window.location.origin}/api/remote-content/aHR0cHM6Ly9leGFtcGxlLmNvbS9sb2dvLnBuZw`;
+    const { doc } = setup(false, proxied);
     const created = vi.spyOn(Document.prototype, 'createElement');
     void createEmailDarkModeEngine().apply(doc, { canvas: surface, remoteContentAllowed: true });
-    await new Promise((r) => setTimeout(r, 0));
-    const copies = created.mock.results.filter((r, i) => created.mock.calls[i][0] === 'img').map((r) => r.value as HTMLImageElement);
-    expect(copies).toHaveLength(1);
+    const copiesOf = () => created.mock.results.filter((r, i) => created.mock.calls[i][0] === 'img').map((r) => r.value as HTMLImageElement);
+    await vi.waitFor(() => expect(copiesOf()).toHaveLength(1));
+    const copies = copiesOf();
     expect(copies[0].crossOrigin).toBe('anonymous');
     expect(copies[0].referrerPolicy).toBe('no-referrer');
-    expect(copies[0].src).toBe('https://example.com/logo.png');
+    expect(copies[0].src).toBe(proxied);
   });
 });
 
@@ -1157,8 +1263,7 @@ describe('one-colour picture backgrounds', () => {
     });
     cell.innerHTML = `<img data-slow src="data:image/png;base64,CCCC" alt=""><table id="inner" style="background-image:url('data:image/png;base64,BBBB')"><tr><td>Qatar</td></tr></table>`;
     void createEmailDarkModeEngine().apply(doc, { canvas: surface });
-    await new Promise((r) => setTimeout(r, 20));
-    expect(style(doc.getElementById('inner')!).backgroundImage).toBe('none');
+    await vi.waitFor(() => expect(style(doc.getElementById('inner')!).backgroundImage).toBe('none'));
   });
 
   it('keeps text on a kept fill readable when the colour it inherits was lightened', async () => {

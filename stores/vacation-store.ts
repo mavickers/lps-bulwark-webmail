@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { registerAccountStore } from '@/lib/account-state-manager';
 import type { IJMAPClient } from '@/lib/jmap/client-interface';
 import type { VacationAudience, VacationForward } from '@/lib/jmap/sieve-types';
 import type { VacationResponse } from '@/lib/jmap/types';
@@ -62,7 +63,8 @@ interface VacationStore {
   error: string | null;
   isSupported: boolean;
 
-  fetchVacationResponse: (client: IJMAPClient, accountId?: string) => Promise<void>;
+  /** `background`: a load nobody on screen waits for (start-up off its page); it goes after what someone waits for. */
+  fetchVacationResponse: (client: IJMAPClient, accountId?: string, options?: { background?: boolean }) => Promise<void>;
   /**
    * Saves the out-of-office reply. Resolves false when a plugin stopped the
    * change (onBeforeVacationUpdate), true once it was saved. Throws
@@ -167,13 +169,13 @@ export const useVacationStore = create<VacationStore>()((set, get) => ({
   error: null,
   isSupported: false,
 
-  fetchVacationResponse: async (client, accountId) => {
+  fetchVacationResponse: async (client, accountId, options) => {
     const generation = ++loadGeneration;
     const epoch = currentStoreEpoch();
     const stale = () => generation !== loadGeneration || currentStoreEpoch() !== epoch;
     set({ isLoading: true, error: null });
     try {
-      const vacation = await client.getVacationResponse(accountId);
+      const vacation = await client.getVacationResponse(accountId, options);
       let reply: StalwartVacationReply = vacation;
       let replyOnlyInScript: VacationStore['replyOnlyInScript'] = null;
       let isEnabled = vacation.isEnabled;
@@ -386,3 +388,27 @@ export const useVacationStore = create<VacationStore>()((set, get) => ({
     });
   },
 }));
+
+registerAccountStore('vacation', {
+  // What the sidebar banner shows, which goes by the reply's period.
+  snapshot: () => {
+    const s = useVacationStore.getState();
+    return {
+      isEnabled: s.isEnabled,
+      isSupported: s.isSupported,
+      fromDate: s.fromDate,
+      toDate: s.toDate,
+    };
+  },
+  restore: (snapshot) => useVacationStore.setState(snapshot),
+  clear: () => useVacationStore.getState().clearState(),
+  initFeature: (client, background) => {
+    const vacationStore = useVacationStore.getState();
+    if (client.supportsVacationResponse()) {
+      vacationStore.setSupported(true);
+      vacationStore.fetchVacationResponse(client, undefined, { background }).catch((err) => debug.error('Failed to fetch vacation response:', err));
+    } else {
+      vacationStore.setSupported(false);
+    }
+  },
+});

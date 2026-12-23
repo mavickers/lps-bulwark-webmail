@@ -12,12 +12,11 @@ import {
   isOverrideSeriesKeyRejection,
   isServerRecurrenceInstance,
   isSyntheticIdMutationUnsupported,
-  resolveOverrideKey,
   storeIdBeside,
   withNewOverrideDetails,
   withoutOverrideSeriesKeys,
 } from '../recurrence-instances';
-import { jmapError } from '../jmap/jmap-error';
+import { jmapError } from '../jmap/core/errors';
 
 // Shapes below mirror what Stalwart 0.16.19 returned for
 // CalendarEvent/query?expandRecurrences=true + CalendarEvent/get: the
@@ -98,7 +97,7 @@ describe('storeIdBeside', () => {
 });
 
 describe('isSyntheticIdMutationUnsupported', () => {
-  it('recognises the pre-0.16.20 rejections for update and destroy', () => {
+  it('recognises the refusals for update and destroy', () => {
     expect(isSyntheticIdMutationUnsupported(new Error('Updating synthetic ids is not yet supported.'))).toBe(true);
     expect(isSyntheticIdMutationUnsupported(new Error('Deleting synthetic ids is not yet supported.'))).toBe(true);
     expect(isSyntheticIdMutationUnsupported('Updating synthetic ids is not yet supported.')).toBe(true);
@@ -257,25 +256,6 @@ describe('isOverrideSeriesKeyRejection', () => {
   });
 });
 
-describe('resolveOverrideKey', () => {
-  it('uses recurrenceId when the base event has an override under it (or none at all)', () => {
-    const occ = { start: '2026-09-08T10:00:00', recurrenceId: '2026-09-08T10:00:00' };
-    expect(resolveOverrideKey(occ, null)).toBe('2026-09-08T10:00:00');
-    expect(resolveOverrideKey(occ, { '2026-09-08T10:00:00': { title: 'x' } })).toBe('2026-09-08T10:00:00');
-    expect(resolveOverrideKey(occ, { '2026-09-07T10:00:00': { title: 'x' } })).toBe('2026-09-08T10:00:00');
-  });
-
-  it('finds a moved override by its start when the server reported the new start as recurrenceId', () => {
-    const moved = { start: '2026-09-09T14:00:00', recurrenceId: '2026-09-09T14:00:00' };
-    const overrides = { '2026-09-09T10:00:00': { start: '2026-09-09T14:00:00', title: 'Moved' } };
-    expect(resolveOverrideKey(moved, overrides)).toBe('2026-09-09T10:00:00');
-  });
-
-  it('is null without a recurrenceId', () => {
-    expect(resolveOverrideKey({ start: '2026-09-08T09:00:00', recurrenceId: null }, null)).toBeNull();
-  });
-});
-
 describe('hydrateRecurrenceInstances', () => {
   const base: Partial<CalendarEvent> = {
     id: 'b',
@@ -313,13 +293,12 @@ describe('hydrateRecurrenceInstances', () => {
     expect(out.timeZone).toBeNull();
   });
 
-  it('repairs the recurrenceId of a moved override reported under its new start', () => {
+  it('gives a moved override without a duration of its own the series duration', () => {
     const [out] = hydrateRecurrenceInstances([instance({
-      id: 'eaaaaab', start: '2026-09-09T14:00:00', recurrenceId: '2026-09-09T14:00:00', title: 'Moved',
+      id: 'eaaaaab', start: '2026-09-09T14:00:00', recurrenceId: '2026-09-09T10:00:00', title: 'Moved',
       utcStart: '2026-09-09T12:00:00Z', utcEnd: '2026-09-09T21:59:59Z', duration: 'PT9H59M59S',
     })], bases);
     expect(out.recurrenceId).toBe('2026-09-09T10:00:00');
-    // The override sets no duration: the occurrence inherits the base's.
     expect(out.duration).toBe('PT1H');
     expect(out.utcEnd).toBe('2026-09-09T13:00:00.000Z');
   });
@@ -693,7 +672,6 @@ describe('hydrateRecurrenceInstances with an occurrence listed twice', () => {
   });
 });
 
-
 // Until 4c20b09c every editor save wrote the organizer into the override it
 // rewrote; 0.16.19 refuses an answer to an occurrence whose override names
 // none. An override on the base event gets the series' organizer back when
@@ -721,4 +699,15 @@ describe('the organizer of an existing override written on the base event', () =
   it('sends nothing of the series through a synthetic id', () => {
     expect(withNewOverrideDetails(occurrence({ title: 'Moved' }), { title: 'Renamed' })).toEqual({ title: 'Renamed' });
   });
+});
+
+it('restores a nominal day in the occurrence zone when an override inherits its duration', () => {
+  const start = '2026-10-24T12:00:00';
+  const base: Partial<CalendarEvent> = {
+    id: 'b', duration: 'P1D', timeZone: 'Europe/Berlin', recurrenceRules: dailyRule,
+    recurrenceOverrides: { [start]: { title: 'Special session' } },
+  };
+  const occurrence = instance({ start, recurrenceId: start, utcStart: '2026-10-24T10:00:00Z' });
+  const [restored] = hydrateRecurrenceInstances([occurrence], new Map([['b', base]]));
+  expect(restored.utcEnd).toBe('2026-10-25T11:00:00.000Z');
 });

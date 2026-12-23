@@ -20,7 +20,7 @@ ${ONLY_MATCH} { --lps-mark: #1a73e8; background-color: var(--color-muted); box-s
 
 // Read from the stores at each use, not through a call of the plugin: the store has the value before the plugin's frame starts.
 function tagPlugin() {
-  if (usePolicyStore.getState().policy.features.pluginsEnabled === false) return undefined;
+  if (usePolicyStore.getState().policy?.features?.pluginsEnabled === false) return undefined;
 
   return usePluginStore.getState().plugins.find((p) => p.id === TAG_PLUGIN && p.enabled);
 }
