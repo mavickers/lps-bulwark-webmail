@@ -68,6 +68,8 @@ describe('api.lps in the sandbox', () => {
     expect(last()).toMatchObject({ method: 'lps.closeMessage', args: [] });
     void lps.openTagMenu().catch(() => {});
     expect(last()).toMatchObject({ method: 'lps.openTagMenu', args: [] });
+    void lps.goToAllMail().catch(() => {});
+    expect(last()).toMatchObject({ method: 'lps.goToAllMail', args: [] });
     void lps.startTagSearch().catch(() => {});
     expect(last()).toMatchObject({ method: 'lps.startTagSearch', args: [] });
     void lps.openComposeWindow().catch(() => {});

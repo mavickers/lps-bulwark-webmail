@@ -8,6 +8,8 @@ export function lpsRuntime(callApi: CallApi) {
   return {
     /** With a message open, goes back to the list as Escape does; resolves false when no message is shown (email:read). */
     closeMessage: () => callApi('lps.closeMessage', []) as Promise<boolean>,
+    /** Lists every message of all folders except Spam and Trash, as a search under the chip "All mail"; resolves false without a session (email:read). */
+    goToAllMail: () => callApi('lps.goToAllMail', []) as Promise<boolean>,
     /** Opens an empty composer in a window of its own; resolves false when no window opened, as under a pop-up blocker (ui:keyboard). */
     openComposeWindow: () => callApi('lps.openComposeWindow', []) as Promise<boolean>,
     /** Opens the tag menu as a click on the tag button does: of the reader toolbar with a message open, else of the list toolbar with rows ticked; resolves false when the button is not there (email:read). */

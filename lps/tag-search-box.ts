@@ -53,6 +53,21 @@ function afterSearchEnded(then: () => void): void {
   const giveUp = setTimeout(stop, SEARCH_END_WAIT_MS);
 }
 
+/** `g` then `a`: every message, from a tag view by way of the Inbox. Answers false without a session. */
+export function goToAllMail(): boolean {
+  if (!useAuthStore.getState().client) return false;
+
+  if (useEmailStore.getState().selectedKeyword) {
+    // The page opens the Inbox and loads it; the list is started after that, or it would be the tag's.
+    goTo?.('inbox');
+    setTimeout(showAllMail, AFTER_SUBMIT_MS);
+  } else {
+    showAllMail();
+  }
+
+  return true;
+}
+
 // Every message of all folders except Spam and Trash, as a search with one condition that each message meets (the vendor's `search.run` does the same with a plugin's filter).
 function showAllMail(): void {
   const { client } = useAuthStore.getState();

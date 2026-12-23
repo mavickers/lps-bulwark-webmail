@@ -524,6 +524,23 @@ describe('a key declared as g then a letter', () => {
     window.removeEventListener('keydown', seen);
   });
 
+  it('takes a letter of the vendor\'s own g then a letter when a plugin declares it', async () => {
+    const other = instance('seq3');
+    disposers.push(registerShortcuts(other, [{ id: 'all', keys: 'g a', label: 'All' }]));
+
+    key('g');
+    const second = key('a');
+    await later();
+    endKeyHold();
+
+    expect(second.defaultPrevented).toBe(true);
+    expect(other.invokeHook.mock.calls.map((c: unknown[]) => c[0])).toEqual(['shortcut:all']);
+
+    // The other letters of the vendor stay with the app.
+    key('g');
+    expect(key('i').defaultPrevented).toBe(false);
+  });
+
   it('does nothing outside the layout with the search bar on top, and with single keys switched off', async () => {
     useSettingsStore.setState({ interfaceLayout: 'default' });
     key('g');

@@ -2,6 +2,7 @@
 // Single Mail keys: "u" goes back to the list from an open message and refreshes the list otherwise, "n"/"p" step through the open conversation,
 // and "j"/"k" open the next or previous conversation while a message is open. "t" opens the tag menu of the open message, or of the ticked rows of the list.
 // "Shift+C" opens a new message in a window of its own. "g" then "t" leaves "tag:" in the search box.
+// "g" then "a" lists every message; it takes the place of the app's "g" then "a", which opens one folder (the Archive unless another is named).
 
 let api = null;
 
@@ -62,6 +63,15 @@ module.exports = {
         api.lps.openComposeWindow()
           .then((opened) => (opened ? undefined : api.toast.error('The window for the new message could not be opened')))
           .catch(() => {});
+      },
+    },
+    allMail: {
+      keys: 'g a',
+      label: 'All mail: every message outside Spam and Trash',
+      handler(context) {
+        if (!applies(context)) return;
+
+        api.lps.goToAllMail().catch(() => {});
       },
     },
     tagSearch: {

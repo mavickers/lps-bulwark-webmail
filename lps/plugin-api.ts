@@ -10,7 +10,7 @@ import { emailKeyFor } from '@/lib/thread-utils';
 import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
 import { endKeyHold, setKeyCondition, setKeyState, setKeyStateCheck } from './plugin-keys';
-import { startTagSearch } from './tag-search-box';
+import { goToAllMail, startTagSearch } from './tag-search-box';
 import './tag-search-source';
 
 export { registerMailGoTo } from './tag-search-box';
@@ -74,6 +74,7 @@ let shownBefore = false;
 /** Method → permission of the plugin API group `lps`, joined into PERM_PER_METHOD. */
 export const LPS_PERMS: Readonly<Record<string, Permission | null>> = {
   'lps.closeMessage': 'email:read',
+  'lps.goToAllMail': 'email:read',
   'lps.openComposeWindow': 'ui:keyboard',
   'lps.openTagMenu': 'email:read',
   'lps.refreshMail': 'email:read',
@@ -105,6 +106,8 @@ export async function dispatchLps(plugin: Pick<InstalledPlugin, 'id'>, method: s
   switch (method) {
     case 'lps.closeMessage':
       return closeMessage();
+    case 'lps.goToAllMail':
+      return goToAllMail();
     case 'lps.openComposeWindow':
       return openComposeWindow();
     case 'lps.openTagMenu':

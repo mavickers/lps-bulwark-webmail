@@ -6,7 +6,7 @@ import { SearchBox } from '@/components/search/search-box';
 import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
 import { useSearchHistoryStore } from '@/stores/search-history-store';
-import { registerMailGoTo, startTagSearch } from '@/lps/tag-search-box';
+import { goToAllMail, registerMailGoTo, startTagSearch } from '@/lps/tag-search-box';
 
 vi.mock('@/components/ui/avatar', () => ({ Avatar: () => null }));
 vi.mock('@/stores/contact-store', () => {
@@ -106,6 +106,37 @@ describe('g then t', () => {
     field().disabled = true;
 
     expect(startTagSearch()).toBe(false);
+  });
+});
+
+describe('g then a', () => {
+  it('lists every message at once, in place of a search in force', () => {
+    act(() => { useEmailStore.setState({ searchQuery: 'invoice' }); });
+
+    let listed = false;
+    act(() => { listed = goToAllMail(); });
+
+    expect(listed).toBe(true);
+    expect(allMail()).toEqual([ALL]);
+    expect(goTo).not.toHaveBeenCalled();
+  });
+
+  it('goes to the Inbox first from a tag view, and lists after the page has opened it', () => {
+    useEmailStore.setState({ selectedKeyword: 'work' });
+
+    act(() => { goToAllMail(); });
+    expect(goTo.mock.calls).toEqual([['inbox']]);
+    expect(advancedSearch).not.toHaveBeenCalled();
+
+    act(() => { vi.advanceTimersByTime(50); });
+    expect(allMail()).toEqual([ALL]);
+  });
+
+  it('answers false without a session', () => {
+    useAuthStore.setState({ client: null });
+
+    expect(goToAllMail()).toBe(false);
+    expect(advancedSearch).not.toHaveBeenCalled();
   });
 });
 
