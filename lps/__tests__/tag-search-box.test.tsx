@@ -156,6 +156,35 @@ describe('g then a', () => {
   });
 });
 
+describe('a tag word left without Enter', () => {
+  it('stays in the box when the box loses the focus, and the store never holds it', () => {
+    type('tag:work');
+    fireEvent.blur(field());
+
+    expect(field().value).toBe('tag:work');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(useEmailStore.getState().searchQuery).toBe('');
+  });
+
+  it('stays beside other words, and over a search in force', () => {
+    act(() => { useEmailStore.setState({ searchQuery: 'invoice' }); });
+    type('invoice tag:wo');
+    fireEvent.blur(field());
+
+    expect(field().value).toBe('invoice tag:wo');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(useEmailStore.getState().searchQuery).toBe('invoice');
+  });
+
+  it('is the search after a later Enter', () => {
+    type('tag:work');
+    fireEvent.blur(field());
+    enter();
+
+    expect(onSubmit).toHaveBeenCalledWith('tag:work');
+  });
+});
+
 describe('tag: with nothing after it', () => {
   it('is removed when the box loses the focus, and the store never holds it', () => {
     act(() => { startTagSearch(); });
@@ -274,10 +303,10 @@ describe('tag: with nothing after it', () => {
   });
 
   it('leaves every other text alone, on a loss of focus and on Enter', () => {
-    type('tag:work');
+    type('invoice');
     fireEvent.blur(field());
-    expect(field().value).toBe('tag:work');
-    expect(onChange).toHaveBeenCalledWith('tag:work');
+    expect(field().value).toBe('invoice');
+    expect(onChange).toHaveBeenCalledWith('invoice');
 
     type('tag: work');
     enter();

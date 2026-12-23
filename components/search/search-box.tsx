@@ -8,6 +8,7 @@ import { useContactStore } from "@/stores/contact-store";
 import { useSearchHistoryStore } from "@/stores/search-history-store";
 import { buildSearchSuggestions, listSenderMatches, type ContactSuggestion, type SearchSuggestion } from "@/lib/search-suggestions";
 import { useEmailStore } from "@/stores/email-store";
+import { tagSearch } from "@/lps/tag-search";
 import { tagSuggestions } from "@/lps/tag-suggestions";
 import { SearchSuggestions, suggestionOptionId } from "./search-suggestions";
 
@@ -228,7 +229,7 @@ export function SearchBox({ value, onChange, onSubmit, onClear, onSelectContact,
             if (next && document.getElementById(listId)?.contains(next)) return;
             // Anything that reads the query from outside (the filter panel's
             // search) sees what was typed once focus moves to it.
-            commitDraft();
+            if (!tagSearch(draft)) commitDraft(); // lps: a tag word left without Enter stays in the box and is no search, as in Gmail
             // A search still in force shows its text: an emptied box the
             // page kept the search for (only Enter, Escape or ✕ leave it)
             // gets the text back, instead of a placeholder over its results.

@@ -139,6 +139,7 @@ describe('the Mail page registers its refresh', () => {
 
     expect(source).toContain('data-search-input');
     expect(source).toContain('<form');
+    expect(source).toContain('if (!tagSearch(draft)) commitDraft();');
   });
 
   it('the tags of tag: in the search box are registered with the plugin API, and the vendor still calls our function', () => {
