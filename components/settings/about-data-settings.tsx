@@ -23,6 +23,7 @@ import { isDesktopApp } from '@/lib/desktop/bridge';
 import { IS_LITE } from '@/lib/lite';
 import { useSettingsMetadataSyncStore } from '@/stores/settings-metadata-sync';
 import { DesktopUpdateSettings } from './desktop-update-settings';
+import { BuildAbout } from '@/lps/build-about';
 import { StalwartAbout } from '@/lps/stalwart-about';
 
 const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || "0.0.0";
@@ -155,6 +156,7 @@ export function AboutSettings() {
         <div className="-mx-3">
           <AboutFooter />
           <StalwartAbout />
+          <BuildAbout />
         </div>
       </SettingsSection>
       {!IS_LITE && <DesktopUpdateSettings />}
