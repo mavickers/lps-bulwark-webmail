@@ -73,6 +73,8 @@ describe('the rows for a text', () => {
     expect(tagSuggestions('tag:work ')).toBeNull();
     expect(tagSuggestions('tag:work invoice')).toBeNull();
     expect(tagSuggestions('nottag:w')).toBeNull();
+    expect(tagSuggestions('"foo tag:w')).toBeNull();
+    expect(tagSuggestions('"tag:w"')).toBeNull();
   });
 
   it('are every tag, by name, when nothing is typed after tag:', () => {
@@ -97,7 +99,22 @@ describe('the rows for a text', () => {
   });
 });
 
+describe('a tag of the user that a group account defines too', () => {
+  it('has one row, with the user\'s name for it', () => {
+    useSharedTagsStore.setState({ entries: { 'login:group': { tags: [{ id: 'Workshop', label: 'Team workshop', color: 'green' }] } } as never });
+
+    expect(tagSuggestions('tag:works')).toEqual([{ kind: 'tag', id: 'workshop', name: 'Workshop', query: 'tag:workshop', only: true }]);
+  });
+});
+
 describe('the list of the box', () => {
+  it('keeps the focus in the box on a press on the list itself, as on its scroll bar', () => {
+    type('tag:');
+    const pressed = fireEvent.mouseDown(screen.getByRole('listbox'));
+
+    expect(pressed).toBe(false);
+  });
+
   it('shows only tags under the heading Tags after tag:, and the vendor\'s rows otherwise', () => {
     type('tag:');
     expect(screen.getByText('Tags')).toBeTruthy();

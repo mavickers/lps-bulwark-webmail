@@ -16,7 +16,7 @@ export interface TagSearch {
 
 const KEYWORD_PREFIX = '$label:';
 // The vendor's parts of a search text (SEARCH_PART_RE): a quoted phrase, or a run without a space.
-const PART = /"[^"]*"?|\S+/g;
+export const PART = /"[^"]*"?|\S+/g;
 const TAG_WORD = /^tag:(.+)$/i;
 // Not allowed in a JMAP keyword (RFC 8621, 4.1.1); a server refuses the whole search for one.
 const NOT_IN_KEYWORD = /[^\x21-\x7e]|[(){}\]%*"\\]/g;
