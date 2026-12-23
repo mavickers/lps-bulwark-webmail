@@ -131,7 +131,8 @@ function pickTagRow(field: HTMLInputElement): boolean {
   const highlighted = document.getElementById(field.getAttribute('aria-activedescendant') || ' ');
   if (highlighted) {
     const query = highlighted.getAttribute('data-lps-tag-query');
-    if (query) tagPicked(query);
+    // After the vendor's pick: it closes an open message, and what follows the search reads the state after that.
+    if (query) setTimeout(() => tagPicked(query), 0);
 
     return query !== null;
   }

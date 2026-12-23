@@ -45,7 +45,7 @@ const enter = () => {
 
 beforeEach(() => {
   onSubmit.mockClear();
-  afterPick.mockClear();
+  afterPick.mockReset();
   setAfterTagPick(afterPick);
   // The plugin lps-mail-tags is on: the test is "begins with".
   usePolicyStore.setState({ policy: { ...DEFAULT_POLICY, features: { ...DEFAULT_POLICY.features, pluginsEnabled: true } } });
@@ -92,7 +92,8 @@ describe('the rows for a text', () => {
     expect(tagSuggestions('tag:ork')).toEqual([]);
   });
 
-  it('tell two tags that are typed alike apart by their ids', () => {
+  // The search takes a text as an id or as a name (lps/tag-search.ts), so `tag:a-b` still finds both tags; only the tag with a generated id is found alone.
+  it('complete two tags that are typed alike with their ids', () => {
     useSettingsStore.setState({ emailKeywords: [{ id: 'a-b', label: 'a-b', color: 'blue' }, { id: 'tag-77aa', label: 'a b', color: 'red' }] });
 
     expect(tagSuggestions('tag:a')?.map((r) => r.query)).toEqual(['tag:tag-77aa', 'tag:a-b']);
@@ -133,14 +134,22 @@ describe('the list of the box', () => {
   });
 
   it('a row picked with the arrow keys completes the word and runs the search; the same follows as after Enter in the box', () => {
+    // What follows reads the page after the vendor's pick, which closes an open message: it must not run before the search has started.
+    const startedBefore: number[] = [];
+    afterPick.mockImplementation(() => { startedBefore.push(onSubmit.mock.calls.length); });
+    vi.useFakeTimers();
     type('invoice tag:wo');
     fireEvent.keyDown(field(), { key: 'ArrowDown' });
     fireEvent.keyDown(field(), { key: 'ArrowDown' });
     enter();
+    expect(afterPick).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(0);
+    vi.useRealTimers();
 
     expect(onSubmit.mock.calls).toEqual([['invoice tag:work/clients']]);
     expect(field().value).toBe('invoice tag:work/clients');
     expect(afterPick.mock.calls).toEqual([[field(), 'invoice tag:work/clients']]);
+    expect(startedBefore).toEqual([1]);
   });
 
   it('a row picked with the mouse does the same', () => {
