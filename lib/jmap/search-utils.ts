@@ -226,7 +226,7 @@ export function splitSearchText(raw: string): string[] {
  */
 export function textConditions(raw: string, property: SearchTextProperty = "text"): Record<string, string>[] {
   const tagged = property === "text" ? tagSearch(raw) : null; // lps: `tag:{tag}`
-  if (tagged) return [...tagged.conditions, ...(tagged.text ? textConditions(tagged.text) : [])];
+  if (tagged) return [...tagged.conditions, ...(splitSearchText(tagged.text).length > 0 ? textConditions(tagged.text) : [])];
   const parts = splitSearchText(raw);
   if (parts.length === 0) return [{ [property]: raw.trim() }];
   return parts.map((part) => ({ [property]: part }));

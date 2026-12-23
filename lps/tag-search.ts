@@ -19,7 +19,7 @@ const KEYWORD_PREFIX = '$label:';
 const PART = /"[^"]*"?|\S+/g;
 const TAG_WORD = /^tag:(.+)$/i;
 // Not allowed in a JMAP keyword (RFC 8621, 4.1.1); a server refuses the whole search for one.
-const NOT_IN_KEYWORD = /[^\x21-\x7e]|[(){\]%*"\\]/g;
+const NOT_IN_KEYWORD = /[^\x21-\x7e]|[(){}\]%*"\\]/g;
 const MAX_ID = 121;
 
 let source: (() => SearchTag[]) | null = null;

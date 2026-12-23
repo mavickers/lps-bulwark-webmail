@@ -12,6 +12,7 @@ const TAGS = [
   { id: 'tag-9f3a', name: 'Bills 2026' },
   { id: 'a-b', name: 'a-b' },
   { id: 'tag-77aa', name: 'a b' },
+  { id: 'Legacy', name: 'Old Mail' },
 ];
 const has = (id: string) => ({ hasKeyword: `$label:${id}` });
 
@@ -37,6 +38,8 @@ describe('tag: in a typed search text', () => {
   });
 
   it('finds a tag by its id', () => {
+    expect(tagSearch('tag:legacy')?.conditions).toEqual([has('Legacy')]);
+    expect(tagSearch('tag:old-mail')?.conditions).toEqual([has('Legacy')]);
     expect(tagSearch('tag:tag-9f3a')?.conditions).toEqual([has('tag-9f3a')]);
   });
 
@@ -62,7 +65,7 @@ describe('tag: in a typed search text', () => {
   });
 
   it('sends an unknown name as an id that a keyword may hold', () => {
-    expect(tagSearch('tag:No(pe)*')?.conditions).toEqual([has('no_pe__')]);
+    expect(tagSearch('tag:No(pe)*{}')?.conditions).toEqual([has('no_pe____')]);
     expect(tagSearch(`tag:${'x'.repeat(300)}`)?.conditions[0].hasKeyword).toHaveLength('$label:'.length + 121);
   });
 
@@ -82,6 +85,11 @@ describe('tag: in the vendor\'s conditions', () => {
     expect(textConditions('tag:work invoice "final notice"')).toEqual([has('work'), { text: 'invoice' }, { text: '"final notice"' }]);
     expect(textConditions('tag:work')).toEqual([has('work')]);
     expect(textConditions('invoice')).toEqual([{ text: 'invoice' }]);
+  });
+
+  it('a part that the vendor drops beside another part is dropped beside a tag', () => {
+    expect(textConditions('tag:work *')).toEqual([has('work')]);
+    expect(textConditions('tag:work ""')).toEqual([has('work')]);
   });
 
   it('textFilter joins a tag and a word with AND', () => {

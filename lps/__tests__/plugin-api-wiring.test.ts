@@ -137,6 +137,12 @@ describe('the Mail page registers its refresh', () => {
     expect(source).toContain('<form');
   });
 
+  it('the tags of tag: in the search box are registered with the plugin API, and the vendor still calls our function', () => {
+    expect(readFileSync(path.resolve(__dirname, '../plugin-api.ts'), 'utf8')).toContain("import './tag-search-source';");
+    expect(readFileSync(path.resolve(__dirname, '../tag-search-source.ts'), 'utf8')).toContain('setTagSearchSource(searchTags);');
+    expect(readFileSync(path.resolve(__dirname, '../../lib/jmap/search-utils.ts'), 'utf8')).toContain('property === "text" ? tagSearch(raw) : null');
+  });
+
   it('the host passes the calling plugin to our dispatcher', () => {
     const source = readFileSync(path.resolve(__dirname, '../../lib/plugin-sandbox/host-api.ts'), 'utf8');
 
