@@ -31,12 +31,14 @@ interface ReaderMoreMenuProps {
   selectedMailbox: string;
   onMoveToMailbox?: (mailboxId: string) => void;
   onSetTag?: (tagId: string | null) => void;
+  /** The tags the reader shows: a conversation's, not only the open message's (lps/reader-tags.ts). */
+  tagIds?: string[];
   /** The plugin buttons that gave way on the toolbar, as entries of the menu. */
   pluginEntries?: React.ReactNode;
 }
 
 /** The reader's ⋮ on a desktop: the row's context menu, anchored to the button (R6). */
-export function ReaderMoreMenu({ menu, options, label, mailboxes, moveHeading, selectedMailbox, onMoveToMailbox, onSetTag, pluginEntries }: ReaderMoreMenuProps) {
+export function ReaderMoreMenu({ menu, options, label, mailboxes, moveHeading, selectedMailbox, onMoveToMailbox, onSetTag, tagIds, pluginEntries }: ReaderMoreMenuProps) {
   const { email } = options;
   const { ownTarget, copyTargets, copyToAccount } = useCopyToAccount(email, true);
   return (
@@ -72,6 +74,7 @@ export function ReaderMoreMenu({ menu, options, label, mailboxes, moveHeading, s
       onUndoSpam={options.onUndoSpam}
       onMoveToMailbox={options.canMove ? onMoveToMailbox : undefined}
       onSetTag={onSetTag}
+      tagIds={tagIds}
       copyTargets={copyTargets}
       copyOwn={ownTarget}
       onCopyToAccount={(accountId, mailboxId) => void copyToAccount([email], accountId, mailboxId)}

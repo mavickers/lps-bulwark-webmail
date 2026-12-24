@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Email } from '@/lib/jmap/types';
 import { useEmailStore } from '@/stores/email-store';
-import { rowRule, selectRows } from '@/lps/select-rows';
+import { rowRule, selectRows, toggleRow } from '@/lps/select-rows';
 
 const mail = (id: string, keywords: Record<string, boolean> = {}) => ({ id, keywords }) as unknown as Email;
 // Two conversations and two single messages: a2 is unread and c1 starred inside otherwise read, unstarred rows.
@@ -78,5 +78,29 @@ describe('lps.selectRows', () => {
   it('refuses a rule it does not know', () => {
     expect(rowRule('lps.selectRows', 'unread')).toBe('unread');
     expect(() => rowRule('lps.selectRows', 'spam')).toThrow('lps.selectRows: the rule must be one of all, none, read, unread, starred, unstarred');
+  });
+});
+
+describe('toggleRow', () => {
+  beforeEach(() => useEmailStore.setState({ emails: EMAILS, listRows: ROWS, listRowsEmails: EMAILS, selectedEmailKeys: new Set(['b1']) }));
+  afterEach(() => useEmailStore.setState({ emails: [], listRows: null, listRowsEmails: null, selectedEmailKeys: new Set() }));
+
+  it('ticks every message of a conversation row, then unticks them, and keeps the other ticks', () => {
+    toggleRow(EMAILS[1]);
+    expect(ticked()).toEqual(['a1', 'a2', 'b1']);
+    toggleRow(EMAILS[0]);
+    expect(ticked()).toEqual(['b1']);
+  });
+
+  it('completes a row that has some of its messages ticked', () => {
+    useEmailStore.setState({ selectedEmailKeys: new Set(['c2']) });
+    toggleRow(EMAILS[3]);
+    expect(ticked()).toEqual(['c1', 'c2']);
+  });
+
+  it('toggles the one message while the list has no rows', () => {
+    useEmailStore.setState({ listRows: null });
+    toggleRow(EMAILS[5]);
+    expect(ticked()).toEqual(['b1', 'd1']);
   });
 });

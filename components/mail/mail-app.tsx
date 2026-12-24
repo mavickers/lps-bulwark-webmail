@@ -2303,7 +2303,7 @@ export function MailApp({ linkSegments: routeSegments }: MailAppProps = {}) {
                   handleForwardAsAttachment, handleLoadConversationEmail, handleMarkAsSpam, handleSpamRow, handleUndoSpamRow,
                   handleMarkConversationEmailRead, handleMobileBack, handleMoveToMailbox, handleMvPopOut,
                   handleNavigateNext, handleNavigatePrev, handleQuickReply, handleReply, handleReplyAll, handleReplyWithAttachments,
-                  handleSaveQuickReplyDraft, handleSetTag, handleTogglePinned, handleToggleStar,
+                  handleSaveQuickReplyDraft, handleSetTag, setTagRow, handleTogglePinned, handleToggleStar,
                   handleUndoSpam, isEmbedded, isLoadingEmail, isMobile, isScheduledView, isUnifiedView,
                   leaveIfOpen, listQueryTotal, mailboxes: viewMailboxes, markAsRead, moveUnavailableHint, mvConversation,
                   mvConversationLoading, mvInlineReply, mvShell, openEmailCanLeaveFolder, openEmailInWindow,

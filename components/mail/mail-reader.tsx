@@ -19,6 +19,7 @@ import { useEffect, useState, type ComponentType } from "react";
 import type { EmailViewerProps } from "@/components/email/email-viewer";
 import { EmptyReaderSkeleton, MailMessageSkeleton } from "@/components/boot-skeleton/mail-skeleton";
 import { cn } from "@/lib/cn";
+import { readerSetTag, rowTagKey } from "@/lps/reader-tags";
 
 // The viewer (5k+ lines, postal-mime/dompurify) is not needed to paint the
 // mail list, and only ever renders after client-side auth resolves: it stays
@@ -130,6 +131,7 @@ export interface MailReaderProps {
   handleReplyWithAttachments: (all: boolean, email?: Email | null) => Promise<void>;
   handleSaveQuickReplyDraft: (body: string, extra?: { identityId?: string; email?: Email; login?: string }) => Promise<string | void>;
   handleSetTag: (emailId: string, tagId: string | null, emailKey?: string | undefined, conversation?: Email[] | undefined) => Promise<void>;
+  setTagRow: MailReaderProps['handleSetTag'];
   handleTogglePinned: (emailToPin: Email) => Promise<void>;
   handleToggleStar: () => Promise<void>;
   handleUndoSpam: (emailToRestore?: Email | null) => Promise<void>;
@@ -188,7 +190,7 @@ export function renderMailReader({
   handleForward, handleForwardAsAttachment, handleLoadConversationEmail, handleMarkAsSpam,
   handleSpamRow, handleUndoSpamRow,
   handleMarkConversationEmailRead, handleMobileBack, handleMoveToMailbox, handleMvPopOut, handleNavigateNext,
-  handleNavigatePrev, handleQuickReply, handleReply, handleReplyAll, handleReplyWithAttachments, handleSaveQuickReplyDraft, handleSetTag,
+  handleNavigatePrev, handleQuickReply, handleReply, handleReplyAll, handleReplyWithAttachments, handleSaveQuickReplyDraft, handleSetTag, setTagRow,
   handleTogglePinned, handleToggleStar, handleUndoSpam, isEmbedded, isLoadingEmail, isMobile, isScheduledView,
   isUnifiedView, leaveIfOpen, listQueryTotal, mailboxes, markAsRead, moveUnavailableHint, mvConversation,
   mvConversationLoading, mvInlineReply, mvShell, openEmailCanLeaveFolder, openEmailInWindow, openFailure,
@@ -223,7 +225,8 @@ export function renderMailReader({
         onArchive={archiveActionEnabled ? () => handleArchive() : undefined}
         onToggleStar={handleToggleStar}
         onTogglePinned={() => { if (selectedEmail) void handleTogglePinned(selectedEmail); }}
-        onSetTag={handleSetTag}
+        onSetTag={readerSetTag(selectedEmail, selectedRowEmails, handleSetTag, setTagRow)}
+        rowTagKey={rowTagKey(selectedEmail, selectedRowEmails)}
         onMarkAsSpam={() => {
           if (selectedEmail && selectedRowEmails.length > 1) void handleSpamRow(selectedEmail, selectedRowEmails);
           else void handleMarkAsSpam();

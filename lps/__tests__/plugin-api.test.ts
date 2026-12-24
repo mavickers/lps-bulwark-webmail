@@ -851,6 +851,44 @@ describe('lps.openTagMenu', () => {
       expect(document.activeElement).toBe(document.body);
     });
 
+    it('takes the focus from the page\'s main when the menu closed without giving it to the button', async () => {
+      toolbar(page);
+      show(true);
+      const main = document.body.appendChild(document.createElement('main'));
+      const { close } = menu();
+
+      main.tabIndex = -1;
+      document.getElementById('message')!.focus();
+      await call('lps.openTagMenu');
+      await tick();
+      await close(false);
+      // The vendor's focus rescue.
+      main.focus();
+      expect(document.activeElement?.id).toBe('message');
+
+      // With no element to go back to, the focus is on no element.
+      (document.activeElement as HTMLElement).blur();
+      await call('lps.openTagMenu');
+      await tick();
+      await close(false);
+      main.focus();
+      expect(document.activeElement).toBe(document.body);
+
+      // As the page does it: the menu gives the focus to its button, we take it off, and the rescue then acts.
+      await call('lps.openTagMenu');
+      await tick();
+      await close();
+      expect(document.activeElement).toBe(document.body);
+      main.focus();
+      expect(document.activeElement).toBe(document.body);
+
+      // Later a focus on main stays.
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      main.focus();
+      expect(document.activeElement).toBe(main);
+      main.remove();
+    });
+
     it('leaves the focus where a click outside the menu put it', async () => {
       toolbar(page + '<button id="other"></button>');
       show(true);

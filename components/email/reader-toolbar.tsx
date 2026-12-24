@@ -923,6 +923,7 @@ export function renderReaderToolbarItems(p: ReaderToolbarProps, showBackButton: 
               selectedMailbox={selectedMailbox}
               onMoveToMailbox={onMoveToMailbox}
               onSetTag={onSetTag ? (tagId) => onSetTag(email.id, tagId) : undefined}
+              tagIds={currentTagIds}
               pluginEntries={readerMenuPluginKeys.size > 0 ? (
                 <PluginMenuSection
                   surface="reader-actions"

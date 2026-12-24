@@ -67,11 +67,12 @@ import { formatDateTime } from "@/lib/date-format";
 import { emailInMailbox, resolveMoveOwnerAccountId } from "@/lib/move-targets";
 import { emailListDate } from "@/lib/email-date";
 import { TagBadge } from "./tag-badge";
+import { readerTagIds } from "@/lps/reader-tags";
 
 import { useMeasuredTagDisplay } from "@/hooks/use-tag-display";
 import { useKeywordFormat } from "@/hooks/use-keyword-format";
 import { useAccountTags, useEmailTagScope } from "@/hooks/use-account-tags";
-import { getEmailTagIds, emailKeyFor } from "@/lib/thread-utils";
+import { emailKeyFor } from "@/lib/thread-utils";
 import { extractListHeaders } from "@/lib/email-headers";
 import { emailToReadView, readViewWith } from "@/lib/plugin-projection";
 import { ViewSourceDialog } from "./view-source-dialog";
@@ -225,6 +226,8 @@ export interface EmailViewerProps {
    */
   onMarkAsRead?: (emailId: string, read: boolean, opts?: { automatic?: boolean }) => void;
   onSetTag?: (emailId: string, tagId: string | null) => void;
+  /** The tags of the open conversation's list row, which the header and the tag menu show (rowTagKey, lps/reader-tags.ts). */
+  rowTagKey?: string;
   onDownloadAttachment?: (blobId: string, name: string, type?: string, forceDownload?: boolean, source?: EmailBlobContext) => void;
   /** Resolves false when nothing was sent (the user went back), so the text stays. */
   /** `composerId`: the id plugins know the quick reply by, for its send checks. */
@@ -364,6 +367,7 @@ export function EmailViewer({
   onToggleStar,
   onMarkAsRead,
   onSetTag,
+  rowTagKey,
   onDownloadAttachment,
   onQuickReply,
   onSaveQuickReplyDraft,
@@ -715,7 +719,7 @@ export function EmailViewer({
   // A loading message and a loaded one can differ, so a few are kept.
   const measuredToolbarRef = useRef(new Map<string, { hidden: Set<number>; compact: ToolbarCompact }>());
   const toolbarWidthRef = useRef<number | undefined>(undefined);
-  const currentTagIds = getEmailTagIds(email?.keywords);
+  const currentTagIds = readerTagIds(email, rowTagKey);
   const sortedTagIds = sortTagIds(currentTagIds);
   // The header spans the reading pane, so it measures its own width rather than
   // inheriting the message list's answer.

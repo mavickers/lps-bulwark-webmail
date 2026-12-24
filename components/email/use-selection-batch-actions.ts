@@ -17,7 +17,8 @@ import { sentCopiesOutsideFolder, type RowAction } from "@/lib/conversation-row"
 import { listRowWhere } from "@/stores/email/row-where";
 import { type CrossAccountMoveReceipt } from "@/stores/email/types";
 import { useShallow } from "zustand/react/shallow";
-import { emailKeyFor, getEmailTagIds } from "@/lib/thread-utils";
+import { emailKeyFor } from "@/lib/thread-utils";
+import { selectionTags as tagsOfSelection } from "@/lps/selection-tags";
 import { useTranslations } from "next-intl";
 import { toast } from "@/stores/toast-store";
 import { confirmMailRemoval } from "@/lib/mail-removal-confirm";
@@ -102,20 +103,14 @@ export function useSelectionBatchActions(page: UseSelectionBatchActionsOptions) 
     }
   };
 
-  // What the tag picker shows for the selection: a tag on every selected
-  // message is checked, one on only some of them is drawn as partial.
+  // What the tag picker shows for the selection, by row: a ticked conversation
+  // has the tags of all its messages, as its row shows them (lps/selection-tags.ts).
   const selectionTags = useMemo(() => {
     const selected = emails.filter((email) => selectedEmailKeys.has(emailKeyFor(email)));
-    const counts = new Map<string, number>();
-    for (const email of selected) {
-      for (const tagId of getEmailTagIds(email.keywords)) counts.set(tagId, (counts.get(tagId) ?? 0) + 1);
-    }
-    const all: string[] = [];
-    const some: string[] = [];
-    for (const [tagId, count] of counts) (count === selected.length ? all : some).push(tagId);
+    const { applied: all, partial: some } = tagsOfSelection(selected, emails, !disableThreading && !useEmailStore.getState().isScheduledView);
     // A selection within one group account offers that account's shared tags.
     return { all, some, scope: commonTagScope(selected) };
-  }, [emails, selectedEmailKeys]);
+  }, [emails, selectedEmailKeys, disableThreading]);
 
   // A tag every selected message has comes off; any other goes onto all of
   // them. The selection stays, so several tags can be changed in a row.
