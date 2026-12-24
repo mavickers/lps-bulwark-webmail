@@ -64,7 +64,9 @@ const stateNow: Record<KeyState, boolean> = { 'message-open': false, 'rows-selec
 // The second key stays with the app, or a plugin key on one of these letters would end the sequence.
 export const GO_TO_LETTERS = new Set(['i', 's', 'n', 'd', 'a']);
 export const GO_TO_MS = 1500;
-let goKey: { at: number } | null = null;
+// The first key of a sequence: the vendor's `g`, or our `*` (the keys that tick rows, as Gmail's), which the vendor does not use.
+type FirstKey = 'g' | '*';
+let goKey: { key: FirstKey; at: number } | null = null;
 // Until when the keys after a sequence are held; the longest wait for a plugin's call.
 const KEY_HOLD_MS = 1000;
 let heldUntil = 0;
@@ -78,17 +80,25 @@ export function isSingleKey(combo: ParsedKey | null, reserved: ReadonlySet<strin
   return [...combo.key].length === 1 && combo.key.trim() !== '' && !reserved.has(combo.key);
 }
 
-// A key declared as "g t": the letter after a plain `g`, within the vendor's wait. The vendor's parser leaves it as one key name.
-const SEQUENCE = /^g ([a-z])$/;
+// A key declared as "g t" or "* a": the letter after a plain `g` or after `*`, within the vendor's wait for `g`.
+// The vendor's parser leaves it as one key name. `*` is declared without Shift, whatever the keyboard needs to type it.
+const SEQUENCE = /^([g*]) ([a-z])$/;
 
-/** The second letter of a key declared as `g` then a letter; null for every other key. */
-export function sequenceLetter(combo: ParsedKey | null): string | null {
+/** The two keys of a key declared as `g` or `*` then a letter; null for every other key. */
+export function sequenceOf(combo: ParsedKey | null): { first: FirstKey; letter: string } | null {
   if (!combo || combo.ctrl || combo.alt || combo.meta || combo.shift) return null;
 
-  return SEQUENCE.exec(combo.key)?.[1] ?? null;
+  const found = SEQUENCE.exec(combo.key);
+
+  return found ? { first: found[1] as FirstKey, letter: found[2] } : null;
 }
 
-// A key without a modifier: one character, or `g` then a letter. Both follow the two switches and get the context.
+/** The second letter of a key declared as a sequence; null for every other key. */
+export function sequenceLetter(combo: ParsedKey | null): string | null {
+  return sequenceOf(combo)?.letter ?? null;
+}
+
+// A key without a modifier: one character, or a sequence. Both follow the two switches and get the context.
 function isBareKey(combo: ParsedKey | null, reserved: ReadonlySet<string>): boolean {
   return isSingleKey(combo, reserved) || sequenceLetter(combo) !== null;
 }
@@ -188,14 +198,23 @@ export function areSingleKeysOn(): boolean {
 }
 
 // Follows the vendor's wait after a plain `g`: started, started again and ended by the same keys. The key that ends it is still seen by the plugin keys.
+// The wait after `*` has the same rules; it starts only while a plugin has a key on it.
 function noteGoKey(e: KeyboardEvent): void {
   // The vendor does nothing with these keys, so its wait goes on.
   if (isEditableEventTarget(e) || isKeyboardLayerOpen() || e.ctrlKey || e.metaKey || e.altKey) return;
 
   const seen = goKey;
+  const key = shortcutKey(e);
 
-  if (shortcutKey(e) === 'g' && !e.shiftKey && hasGoToKeys()) goKey = { at: Date.now() };
+  if (key === 'g' && !e.shiftKey && hasGoToKeys()) goKey = { key: 'g', at: Date.now() };
+  // A held `*` neither starts the wait again nor ends it.
+  else if (key === '*' && hasStarKeys()) goKey = e.repeat ? goKey : { key: '*', at: Date.now() };
   else if (seen) setTimeout(() => { if (goKey === seen) goKey = null; }, 0);
+}
+
+// Unlike `g`, in every layout: the vendor has no key on `*`.
+function hasStarKeys(): boolean {
+  return areSingleKeysOn() && [...records.values()].some((record) => !record.refused && sequenceOf(record.combo)?.first === '*');
 }
 
 // The vendor has the sequence only in the layout with the search bar on top.
@@ -209,28 +228,34 @@ if (typeof window !== 'undefined') {
   window.addEventListener('keydown', noteGoKey, true);
 }
 
-function afterGoKey(): boolean {
-  return goKey !== null && Date.now() - goKey.at <= GO_TO_MS;
+function afterGoKey(first: FirstKey): boolean {
+  return goKey !== null && goKey.key === first && Date.now() - goKey.at <= GO_TO_MS;
 }
 
 function isGoToLetter(combo: ParsedKey): boolean {
-  if (!afterGoKey()) return false;
+  if (!afterGoKey('g')) return false;
 
   return !combo.shift && !combo.ctrl && !combo.alt && !combo.meta && GO_TO_LETTERS.has(combo.key);
 }
 
-// After `g`, a letter that an accepted sequence ends with belongs to the sequence, not to the plain key on the same letter.
+// After `g` or `*`, a letter that an accepted sequence of that first key ends with belongs to the sequence, not to the plain key on the same letter.
 function isSequenceSecond(combo: ParsedKey): boolean {
-  if (!afterGoKey() || combo.shift || combo.ctrl || combo.alt || combo.meta) return false;
+  if (combo.ctrl || combo.alt || combo.meta) return false;
 
-  return [...records.values()].some((record) => !record.refused && sequenceLetter(record.combo) === combo.key);
+  return [...records.values()].some((record) => {
+    const sequence = record.refused ? null : sequenceOf(record.combo);
+
+    return !!sequence && sequence.letter === combo.key && afterGoKey(sequence.first) && (!combo.shift || sequence.first === '*');
+  });
 }
 
-/** Key press: whether the event ends a declared sequence, `g` then this letter. The vendor's test knows single events only. */
+/** Key press: whether the event ends a declared sequence, `g` or `*` then this letter. The vendor's test knows single events only. */
 export function matchesKeySequence(ev: Pick<KeyboardEvent, 'key' | 'code' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey'>, combo: ParsedKey): boolean {
-  const letter = sequenceLetter(combo);
-  if (letter === null || !afterGoKey() || ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.altKey) return false;
-  if (shortcutKey(ev) !== letter) return false;
+  const sequence = sequenceOf(combo);
+  if (!sequence || !afterGoKey(sequence.first) || ev.ctrlKey || ev.metaKey || ev.altKey) return false;
+  // `*` is typed with Shift, which may still be down at the letter; without this the letter would be the app's key (`a` replies to all).
+  if (ev.shiftKey && sequence.first !== '*') return false;
+  if (shortcutKey(ev) !== sequence.letter) return false;
 
   // Its handler runs in the plugin's frame and acts a moment later. A letter typed in between would be a Mail key on the cursor row (`e` archives it).
   heldUntil = Date.now() + KEY_HOLD_MS;
@@ -251,7 +276,7 @@ function holdKey(e: KeyboardEvent): void {
   e.stopImmediatePropagation();
 }
 
-/** Key press: whether to pass over this binding. A single key is passed over while switched off, a key with a condition outside its state, the second key of `g` then a letter. */
+/** Key press: whether to pass over this binding. A single key is passed over while switched off, a key with a condition outside its state, the second key of a sequence. */
 export function skipsPluginKey(combo: ParsedKey, reserved: ReadonlySet<string>): boolean {
   if (isBareKey(combo, reserved) && !areSingleKeysOn()) return true;
   if (isGoToLetter(combo) || isSequenceSecond(combo)) return true;

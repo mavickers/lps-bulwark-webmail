@@ -2,6 +2,7 @@
 
 type CallApi = (method: string, args: unknown[], timeoutMs?: number) => Promise<unknown>;
 type Direction = 'next' | 'previous';
+type RowRule = 'all' | 'none' | 'read' | 'unread' | 'starred' | 'unstarred';
 
 /** The plugin's `api.lps`. */
 export function lpsRuntime(callApi: CallApi) {
@@ -16,6 +17,8 @@ export function lpsRuntime(callApi: CallApi) {
     openTagMenu: () => callApi('lps.openTagMenu', []) as Promise<boolean>,
     /** Refreshes the mail list as the Refresh button does (email:read). */
     refreshMail: () => callApi('lps.refreshMail', []) as Promise<void>,
+    /** Ticks the rows of the mail list that the rule names and unticks the others; only the rows loaded so far. Resolves false while no list is displayed (email:read). */
+    selectRows: (rule: RowRule) => callApi('lps.selectRows', [rule]) as Promise<boolean>,
     /** Limits one of the plugin's keys to a state ('message-open', 'rows-selected') or to a list of states; call it from `activate` and return the promise (ui:keyboard). */
     setKeyCondition: (keyId: string, state: string | string[]) => callApi('lps.setKeyCondition', [keyId, state]) as Promise<void>,
     /** Puts the focus in the search box, empties it and leaves `tag:`; from a tag view it goes to the Inbox first. Resolves false when no search box is shown (ui:keyboard). */

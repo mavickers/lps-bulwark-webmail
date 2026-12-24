@@ -10,6 +10,7 @@ import { emailKeyFor } from '@/lib/thread-utils';
 import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
 import { endKeyHold, setKeyCondition, setKeyState, setKeyStateCheck } from './plugin-keys';
+import { rowRule, selectRows } from './select-rows';
 import { goToAllMail, startTagSearch } from './tag-search-box';
 import './tag-search-source';
 import { setAfterTagPick } from './tag-suggestions';
@@ -79,6 +80,7 @@ export const LPS_PERMS: Readonly<Record<string, Permission | null>> = {
   'lps.openComposeWindow': 'ui:keyboard',
   'lps.openTagMenu': 'email:read',
   'lps.refreshMail': 'email:read',
+  'lps.selectRows': 'email:read',
   'lps.setKeyCondition': 'ui:keyboard',
   'lps.startTagSearch': 'ui:keyboard',
   'lps.stepConversation': 'email:read',
@@ -115,6 +117,8 @@ export async function dispatchLps(plugin: Pick<InstalledPlugin, 'id'>, method: s
       return openTagMenu();
     case 'lps.refreshMail':
       return refreshMail(method);
+    case 'lps.selectRows':
+      return selectRows(rowRule(method, args[0]));
     case 'lps.setKeyCondition':
       return setKeyCondition(plugin.id, args[0], args[1]);
     case 'lps.startTagSearch':

@@ -3,6 +3,7 @@
 // and "j"/"k" open the next or previous conversation while a message is open. "t" opens the tag menu of the open message, or of the ticked rows of the list.
 // "Shift+C" opens a new message in a window of its own. "g" then "t" leaves "tag:" in the search box.
 // "g" then "a" lists every message; it takes the place of the app's "g" then "a", which opens one folder (the Archive unless another is named).
+// "*" then a letter ticks rows of the list, as Gmail: "a" all, "n" none, "r" read, "u" unread, "s" starred, "t" unstarred.
 
 let api = null;
 
@@ -26,6 +27,14 @@ function step(call, direction) {
     if (!applies(context)) return;
 
     api.lps[call](direction).catch(() => {});
+  };
+}
+
+function select(rule) {
+  return (context) => {
+    if (!applies(context)) return;
+
+    api.lps.selectRows(rule).catch(() => {});
   };
 }
 
@@ -83,6 +92,12 @@ module.exports = {
         api.lps.startTagSearch().catch(() => {});
       },
     },
+    selectAll: { keys: '* a', label: 'Select all conversations', handler: select('all') },
+    selectNone: { keys: '* n', label: 'Deselect all conversations', handler: select('none') },
+    selectRead: { keys: '* r', label: 'Select read conversations', handler: select('read') },
+    selectUnread: { keys: '* u', label: 'Select unread conversations', handler: select('unread') },
+    selectStarred: { keys: '* s', label: 'Select starred conversations', handler: select('starred') },
+    selectUnstarred: { keys: '* t', label: 'Select unstarred conversations', handler: select('unstarred') },
     tagMenu: {
       keys: 't',
       label: 'Tag menu of the open message, or of the ticked rows',

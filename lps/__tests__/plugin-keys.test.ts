@@ -696,3 +696,111 @@ describe('a condition on a plugin key', () => {
     expect(press('j').defaultPrevented).toBe(false);
   });
 });
+
+describe('a key declared as * then a letter', () => {
+  let plugin: ReturnType<typeof instance>;
+  const key = (k: string, init: KeyboardEventInit = {}, target: EventTarget = document.body) => {
+    const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(e);
+
+    return e;
+  };
+  // A US keyboard types `*` with Shift.
+  const star = (init: KeyboardEventInit = {}) => key('*', { shiftKey: true, ...init });
+  const later = () => new Promise((r) => setTimeout(r, 0));
+  const hooks = () => plugin.invokeHook.mock.calls.map((c: unknown[]) => c[0]);
+
+  beforeEach(() => {
+    plugin = instance('star');
+    disposers.push(registerShortcuts(plugin, [
+      { id: 'unread', keys: 'u', label: 'Refresh' }, { id: 'selectUnread', keys: '* u', label: 'Select unread' },
+      { id: 'selectAll', keys: '* a', label: 'Select all' }, { id: 'allMail', keys: 'g a', label: 'All mail' },
+    ]));
+  });
+  afterEach(async () => {
+    useSettingsStore.setState({ interfaceLayout: 'default' });
+    vi.useRealTimers();
+    endKeyHold();
+    key('x');
+    await later();
+  });
+
+  it('is accepted as a key without a modifier, and other spellings are not', () => {
+    expect(record('star', 'selectUnread')).toMatchObject({ single: true, refused: null });
+
+    const other = instance('star2');
+    disposers.push(registerShortcuts(other, [{ id: 'a', keys: '* 1', label: 'A' }, { id: 'b', keys: '* aa', label: 'B' }, { id: 'c', keys: '# a', label: 'C' }]));
+    expect(pluginKeyRecords().filter((r) => r.pluginId === 'star2').map((r) => r.refused)).toEqual(['not-allowed', 'not-allowed', 'not-allowed']);
+  });
+
+  it('fires on the letter after *, in every layout, takes the key from the app and from the plain key on the same letter', async () => {
+    star();
+    const second = key('u');
+    await later();
+
+    expect(second.defaultPrevented).toBe(true);
+    expect(hooks()).toEqual(['shortcut:selectUnread']);
+
+    endKeyHold();
+    key('u');
+    expect(hooks()).toEqual(['shortcut:selectUnread', 'shortcut:unread']);
+  });
+
+  it('keeps g then a letter and * then the same letter apart', async () => {
+    useSettingsStore.setState({ interfaceLayout: 'mountain-view' });
+    star();
+    key('a');
+    await later();
+    endKeyHold();
+    key('g');
+    key('a');
+    await later();
+
+    expect(hooks()).toEqual(['shortcut:selectAll', 'shortcut:allMail']);
+  });
+
+  it('fires with Shift still down at the letter, and takes that key from the app', async () => {
+    star();
+    const second = key('A', { shiftKey: true });
+    await later();
+
+    expect(second.defaultPrevented).toBe(true);
+    expect(hooks()).toEqual(['shortcut:selectAll']);
+  });
+
+  it('does not fire after another key, after the wait, or from a text field', async () => {
+    star();
+    key('x');
+    await later();
+    key('a');
+
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+    key('*', { shiftKey: true }, field);
+    key('a');
+    field.remove();
+    expect(hooks()).toEqual([]);
+
+    vi.useFakeTimers();
+    star();
+    vi.advanceTimersByTime(1501);
+    key('a');
+    expect(hooks()).toEqual([]);
+  });
+
+  it('a held * goes on waiting, and the wait does not start while single keys are switched off', async () => {
+    star();
+    star({ repeat: true });
+    key('a');
+    await later();
+    expect(hooks()).toEqual(['shortcut:selectAll']);
+
+    endKeyHold();
+    plugin.invokeHook.mockClear();
+    useSettingsStore.setState({ singleKeyShortcuts: false });
+    star();
+    key('a');
+    useSettingsStore.setState({ singleKeyShortcuts: true });
+    expect(hooks()).toEqual([]);
+  });
+});
