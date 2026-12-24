@@ -43,6 +43,7 @@ import { restoreBatchesFor, restoreBatchesForSelection } from "@/stores/email/re
 import { ruleSelection } from "@/stores/email/row-where";
 import type { CrossAccountMoveReceipt } from "@/stores/email/types";
 import { toast } from "@/stores/toast-store";
+import { toggleRow } from "@/lps/select-rows";
 
 const NO_EMAILS: Email[] = [];
 
@@ -162,11 +163,10 @@ export function useMailShortcuts({
   const tRemove = useTranslations('remove_questions');
   const tP2Desk = useTranslations('mail_p2_desk');
   const {
-    batchArchive, batchMarkAsSpam, batchUndoSpam, clearSelection, selectAllEmails, selectEmail, toggleEmailSelection,
+    batchArchive, batchMarkAsSpam, batchUndoSpam, clearSelection, selectAllEmails, selectEmail,
   } = useEmailStore(useShallow((state) => ({
     batchArchive: state.batchArchive, batchMarkAsSpam: state.batchMarkAsSpam, batchUndoSpam: state.batchUndoSpam,
     clearSelection: state.clearSelection, selectAllEmails: state.selectAllEmails, selectEmail: state.selectEmail,
-    toggleEmailSelection: state.toggleEmailSelection,
   })));
   const {
     handleEmailSelect, handleMobileBack, handleClearSearch, handleCompose,
@@ -412,7 +412,7 @@ export function useMailShortcuts({
     // expansion.
     onToggleSelection: () => {
       if (isScheduledView || !selectedEmail) return;
-      toggleEmailSelection(selectedEmail);
+      toggleRow(selectedEmail);
     },
     // Mountain View's `g` sequences. `g s` goes to the "All starred" view when
     // the user has one - a list you arrive at and leave, like the other `g`

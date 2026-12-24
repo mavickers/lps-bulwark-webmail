@@ -49,7 +49,7 @@ import { resolveMoveOwnerAccountId } from "@/lib/move-targets";
 import { MoveFolderList, moveMenuIsEmpty, useMoveMenu } from "@/components/email/move-target-list";
 import { useChooseMoveFolder } from "@/components/email/move-to-dialog";
 import { pointAnchorRect } from "@/components/ui/anchored-popover";
-import { getEmailTagIds } from "@/lib/thread-utils";
+import { selectionTags } from "@/lps/selection-tags";
 import { cn } from "@/lib/cn";
 import { PluginActions, PluginMenuSection } from "@/components/plugins/plugin-actions";
 import { useUnreadFirstSection } from "@/hooks/use-unread-first-section";
@@ -313,15 +313,9 @@ export function MvListToolbar({
   });
   const chooseMoveFolder = useChooseMoveFolder();
 
-  // What the tag picker shows: a tag every selected message carries is
-  // checked, one only some of them carry is drawn as partial.
-  const tagCounts = new Map<string, number>();
-  for (const email of selectedEmails) {
-    for (const tagId of getEmailTagIds(email.keywords)) tagCounts.set(tagId, (tagCounts.get(tagId) ?? 0) + 1);
-  }
-  const appliedTags: string[] = [];
-  const partialTags: string[] = [];
-  for (const [tagId, count] of tagCounts) (count === selectedEmails.length ? appliedTags : partialTags).push(tagId);
+  // What the tag picker shows, by row: a ticked conversation has the tags of
+  // all its messages, as its row shows them (lps/selection-tags.ts).
+  const { applied: appliedTags, partial: partialTags } = selectionTags(selectedEmails, useEmailStore.getState().emails, !disableThreading && !useEmailStore.getState().isScheduledView);
 
   const handleMove = (mailboxId: string) => {
     closeMove();

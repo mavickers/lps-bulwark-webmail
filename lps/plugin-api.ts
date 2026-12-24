@@ -67,6 +67,8 @@ let watcher: MutationObserver | null = null;
 let inUse = false;
 // Whether the focus moved after the last step or click: the newer of the two says where the next step starts.
 let focusNewer = false;
+// Where the vendor's focus rescue (components/layout/focus-rescue.tsx) puts a lost focus, but for the mail list, which draws no ring.
+const RESCUED = 'main, [data-pane]:not([data-focus-fallback])';
 // Ends the wait for the tag menu that `t` opened last.
 let tagMenuWait: (() => void) | null = null;
 let tagMenuEnds = false;
@@ -443,6 +445,18 @@ function focusTagMenu(button: HTMLElement, tries: number): void {
   if (tries > 0) requestAnimationFrame(() => focusTagMenu(button, tries - 1));
 }
 
+// With the focus on no element after the menu, the vendor's focus rescue takes the menu's filter field for the element that
+// lost it (the button left before its focus was noted) and puts the focus on the page's <main>, which draws a ring around
+// the whole content. The rescue acts within a frame or two; after our blur it finds <main> still there and does nothing.
+function keepOffMain(): void {
+  const onFocus = (e: FocusEvent) => {
+    if (e.target instanceof HTMLElement && e.target.matches(RESCUED)) e.target.blur();
+  };
+
+  document.addEventListener('focusin', onFocus);
+  setTimeout(() => document.removeEventListener('focusin', onFocus), 500);
+}
+
 // The vendor's menu gives the focus to the button that opened it when it closes; Space and Enter would then press the tag button.
 // The focus goes back to the element that had it before `t`, or to no element when none had it or it cannot take it.
 function returnFocusAfter(button: HTMLElement, before: Element | null): void {
@@ -453,13 +467,22 @@ function returnFocusAfter(button: HTMLElement, before: Element | null): void {
   const done = () => {
     menuWatcher.disconnect();
     button.removeEventListener('focus', onFocus);
+    document.removeEventListener('focusin', onRescue);
     clearTimeout(limit);
     if (tagMenuWait === done) tagMenuWait = null;
   };
   const back = () => {
     done();
     if (before instanceof HTMLElement && before.isConnected && before !== document.body) before.focus({ preventScroll: true });
-    if (document.activeElement === button) button.blur();
+
+    const active = document.activeElement;
+
+    if (active instanceof HTMLElement && active !== before && (active === button || active.matches(RESCUED))) active.blur();
+    if (document.activeElement === document.body) keepOffMain();
+  };
+  // The menu closed without giving the focus to its button.
+  const onRescue = (e: FocusEvent) => {
+    if (opened && !byHand && !isOpen() && e.target instanceof HTMLElement && e.target.matches(RESCUED)) back();
   };
   // A focus while the menu is open is the user's own click on the button: the focus stays where they put it.
   const onFocus = () => {
@@ -481,6 +504,7 @@ function returnFocusAfter(button: HTMLElement, before: Element | null): void {
   tagMenuWait?.();
   tagMenuWait = done;
   button.addEventListener('focus', onFocus);
+  document.addEventListener('focusin', onRescue);
   menuWatcher.observe(button, { attributes: true, attributeFilter: ['aria-expanded'] });
   // The page can draw the open menu within the click itself, before this function runs.
   opened = isOpen();
