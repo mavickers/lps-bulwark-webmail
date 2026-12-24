@@ -50,7 +50,7 @@ beforeEach(() => {
 describe('lps plugin api, host half', () => {
   it('maps lps.refreshMail to email:read, and PERM_PER_METHOD has it', () => {
     expect(LPS_PERMS).toEqual({
-      'lps.closeMessage': 'email:read', 'lps.goToAllMail': 'email:read', 'lps.openComposeWindow': 'ui:keyboard', 'lps.openTagMenu': 'email:read', 'lps.refreshMail': 'email:read', 'lps.setKeyCondition': 'ui:keyboard', 'lps.startTagSearch': 'ui:keyboard', 'lps.stepConversation': 'email:read', 'lps.stepMailList': 'email:read',
+      'lps.closeMessage': 'email:read', 'lps.goToAllMail': 'email:read', 'lps.openComposeWindow': 'ui:keyboard', 'lps.openTagMenu': 'email:read', 'lps.refreshMail': 'email:read', 'lps.selectRows': 'email:read', 'lps.setKeyCondition': 'ui:keyboard', 'lps.startTagSearch': 'ui:keyboard', 'lps.stepConversation': 'email:read', 'lps.stepMailList': 'email:read',
     });
     expect(PERM_PER_METHOD['lps.refreshMail']).toBe('email:read');
   });

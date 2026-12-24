@@ -15,9 +15,10 @@ const stepMailList = vi.fn();
 const openTagMenu = vi.fn();
 const openComposeWindow = vi.fn();
 const startTagSearch = vi.fn();
+const selectRows = vi.fn();
 const goToAllMail = vi.fn();
 const error = vi.fn();
-const lps = { closeMessage, goToAllMail, openComposeWindow, openTagMenu, startTagSearch, refreshMail, setKeyCondition, stepConversation, stepMailList };
+const lps = { closeMessage, goToAllMail, openComposeWindow, openTagMenu, selectRows, startTagSearch, refreshMail, setKeyCondition, stepConversation, stepMailList };
 const context = (over: Record<string, unknown> = {}) => ({ layerOpen: false, path: '/', selectedEmailIds: [], openEmailId: null, ...over });
 const press = (ctx: unknown) => plugin.shortcuts.refresh.handler(ctx);
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -31,6 +32,7 @@ beforeEach(() => {
   openTagMenu.mockReset().mockResolvedValue(true);
   openComposeWindow.mockReset().mockResolvedValue(true);
   startTagSearch.mockReset().mockResolvedValue(true);
+  selectRows.mockReset().mockResolvedValue(true);
   goToAllMail.mockReset().mockResolvedValue(true);
   error.mockReset();
   plugin.activate({ lps, toast: { error } });
@@ -41,7 +43,8 @@ describe('plugin lps-mail-keys', () => {
     expect(manifest.id).toBe('lps-mail-keys');
     expect(manifest.permissions).toEqual(['ui:keyboard', 'email:read']);
     expect(Object.fromEntries(Object.entries(plugin.shortcuts).map(([id, sc]) => [id, (sc as { keys: string }).keys]))).toEqual({
-      refresh: 'u', conversationNext: 'n', conversationPrevious: 'p', listNext: 'j', listPrevious: 'k', composeWindow: 'Shift+C', allMail: 'g a', tagSearch: 'g t', tagMenu: 't',
+      refresh: 'u', conversationNext: 'n', conversationPrevious: 'p', listNext: 'j', listPrevious: 'k', composeWindow: 'Shift+C', allMail: 'g a', tagSearch: 'g t',
+      selectAll: '* a', selectNone: '* n', selectRead: '* r', selectUnread: '* u', selectStarred: '* s', selectUnstarred: '* t', tagMenu: 't',
     });
   });
 
@@ -111,6 +114,21 @@ describe('plugin lps-mail-keys', () => {
     await settle();
 
     expect(goToAllMail.mock.calls).toEqual([[]]);
+  });
+
+  it.each([
+    ['selectAll', 'all'], ['selectNone', 'none'], ['selectRead', 'read'], ['selectUnread', 'unread'], ['selectStarred', 'starred'], ['selectUnstarred', 'unstarred'],
+  ])('%s ticks the rows of the rule "%s" on Mail only, and not under a layer', async (keyId, rule) => {
+    plugin.shortcuts[keyId].handler(context({ path: '/calendar' }));
+    plugin.shortcuts[keyId].handler(context({ layerOpen: true }));
+    expect(selectRows).not.toHaveBeenCalled();
+
+    selectRows.mockRejectedValueOnce(new Error('no session'));
+    plugin.shortcuts[keyId].handler(context());
+    await settle();
+
+    expect(selectRows.mock.calls).toEqual([[rule]]);
+    expect(error).not.toHaveBeenCalled();
   });
 
   it('g then t starts the tag search on Mail only, and not under a layer', async () => {

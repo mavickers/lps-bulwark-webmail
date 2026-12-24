@@ -74,6 +74,8 @@ describe('api.lps in the sandbox', () => {
     expect(last()).toMatchObject({ method: 'lps.startTagSearch', args: [] });
     void lps.openComposeWindow().catch(() => {});
     expect(last()).toMatchObject({ method: 'lps.openComposeWindow', args: [] });
+    void lps.selectRows('unread').catch(() => {});
+    expect(last()).toMatchObject({ method: 'lps.selectRows', args: ['unread'] });
   }, 30_000);
 });
 
