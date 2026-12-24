@@ -59,6 +59,8 @@ import { readSelection as readEditorSelection, replaceTextareaRange } from "@/li
 import { useComposerPluginBridge } from "./use-composer-plugin-bridge";
 import { actionsForComposer, runAction } from "@/lib/plugin-sandbox/actions";
 import { matchesCombo } from "@/lib/plugin-sandbox/shortcuts";
+import { isDiscardDraftKey } from "@/lps/composer-keys";
+import { useComposerTabOrder } from "@/lps/composer-tab-order";
 import { noteUserAction } from "@/lib/plugin-sandbox/user-actions";
 import { cn } from "@/lib/cn";
 import { formatFileSize } from "@/lib/file-size";
@@ -2732,6 +2734,7 @@ export function EmailComposer({
   // The plugin buttons of the header, the tools row and the format row that
   // didn't fit are listed at the end of the Options menu.
   const composerRootRef = useMemo(() => ({ current: composerRootEl as HTMLElement | null }), [composerRootEl]);
+  useComposerTabOrder(composerRootEl);
 
   // The desktop app: files dropped or pasted anywhere on the window come here, if this one's on screen.
   const loadAttachmentForEdit = useCallback(async (att: ComposerAttachment): Promise<Blob> => {
@@ -4170,6 +4173,7 @@ export function EmailComposer({
         }
         return;
       }
+      if (isDiscardDraftKey(e)) { e.preventDefault(); handleDiscardClick(); return; }
       // A plugin's composer button with a shortcut (composer-toolbar-actions)
       // works while the composer has focus, also while typing.
       if (!e.altKey && !hasPrimaryModifier) return;
